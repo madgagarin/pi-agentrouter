@@ -9,15 +9,20 @@ const SETTINGS_FILE = path.join(process.env.HOME || "", ".pi/agent/settings.json
 const PACING_FILE = path.join(process.env.HOME || "", ".pi/agent/.agentrouter-pacing");
 const MODELS_CACHE_FILE = path.join(process.env.HOME || "", ".pi/agent/.agentrouter-models-cache.json");
 
+export const DEFAULT_AGENTROUTER_ORIGIN = "https://agentrouter.org";
+export const MIRROR_AGENTROUTER_ORIGIN = "https://ps.air-outer.com";
+
 export interface AgentRouterConfig {
   apiKey?: string;
   minIntervalMs?: number;
+  baseUrl?: string;
+  fallbackModel?: string;
 }
 
 export interface ModelSpec {
   id: string;
   name: string;
-  providerType: "openai" | "anthropic";
+  providerType: "openai" | "anthropic" | "gemini";
   api?: string;
   headers?: Record<string, string>;
   input?: ("text" | "image")[];
@@ -46,6 +51,53 @@ export interface ApiPricingModel {
 }
 
 export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
+  "gpt-6.2-sol": {
+    id: "gpt-6.2-sol",
+    name: "gpt-6.2-sol",
+    providerType: "openai",
+    api: "openai-responses",
+    input: ["text", "image"],
+    contextWindow: 1050000,
+    maxTokens: 128000,
+    reasoning: true,
+    compat: { sendSessionAffinityHeaders: false },
+    cost: { input: 12.0, output: 60.0, cacheRead: 0, cacheWrite: 0 },
+  },
+  "deepseek-v4.1-flash": {
+    id: "deepseek-v4.1-flash",
+    name: "deepseek-v4.1-flash",
+    providerType: "openai",
+    input: ["text", "image"],
+    contextWindow: 1048576,
+    maxTokens: 65536,
+    reasoning: true,
+    compat: { sendSessionAffinityHeaders: false },
+    cost: { input: 8.0, output: 32.0, cacheRead: 0, cacheWrite: 0 },
+  },
+  "gemini-4-carbon": {
+    id: "gemini-4-carbon",
+    name: "gemini-4-carbon",
+    providerType: "gemini",
+    api: "google-generative-ai",
+    input: ["text", "image"],
+    contextWindow: 1048576,
+    maxTokens: 65536,
+    reasoning: true,
+    thinkingLevelMap: { off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: null, max: null },
+    cost: { input: 4.0, output: 20.0, cacheRead: 0, cacheWrite: 0 },
+  },
+  "gemini-4-neon": {
+    id: "gemini-4-neon",
+    name: "gemini-4-neon",
+    providerType: "gemini",
+    api: "google-generative-ai",
+    input: ["text", "image"],
+    contextWindow: 1048576,
+    maxTokens: 65536,
+    reasoning: true,
+    thinkingLevelMap: { off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: null },
+    cost: { input: 4.0, output: 20.0, cacheRead: 0, cacheWrite: 0 },
+  },
   "gpt-6-astra": {
     id: "gpt-6-astra",
     name: "gpt-6-astra",
@@ -56,7 +108,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
     maxTokens: 131072,
     reasoning: true,
     compat: { sendSessionAffinityHeaders: false },
-    cost: { input: 8.0 / 1_000_000, output: 40.0 / 1_000_000, cacheRead: 0, cacheWrite: 0 },
+    cost: { input: 8.0, output: 40.0, cacheRead: 0, cacheWrite: 0 },
   },
   "gpt-6.1-sol": {
     id: "gpt-6.1-sol",
@@ -68,7 +120,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
     maxTokens: 128000,
     reasoning: true,
     compat: { sendSessionAffinityHeaders: false },
-    cost: { input: 3.0 / 1_000_000, output: 15.0 / 1_000_000, cacheRead: 0, cacheWrite: 0 },
+    cost: { input: 3.0, output: 15.0, cacheRead: 0, cacheWrite: 0 },
   },
   "gpt-5.6-sol": {
     id: "gpt-5.6-sol",
@@ -80,7 +132,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
     maxTokens: 131072,
     reasoning: true,
     compat: { sendSessionAffinityHeaders: false },
-    cost: { input: 8.0 / 1_000_000, output: 40.0 / 1_000_000, cacheRead: 0, cacheWrite: 0 },
+    cost: { input: 8.0, output: 40.0, cacheRead: 0, cacheWrite: 0 },
   },
   "deepseek-v4-flash": {
     id: "deepseek-v4-flash",
@@ -92,7 +144,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
     compat: {
       sendSessionAffinityHeaders: false,
     },
-    cost: { input: 4.0 / 1_000_000, output: 12.0 / 1_000_000, cacheRead: 2.0 / 1_000_000, cacheWrite: 0 },
+    cost: { input: 4.0, output: 12.0, cacheRead: 2.0, cacheWrite: 0 },
   },
   "deepseek-v4f": {
     id: "deepseek-v4f",
@@ -104,7 +156,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
     compat: {
       sendSessionAffinityHeaders: false,
     },
-    cost: { input: 4.0 / 1_000_000, output: 12.0 / 1_000_000, cacheRead: 2.0 / 1_000_000, cacheWrite: 0 },
+    cost: { input: 4.0, output: 12.0, cacheRead: 2.0, cacheWrite: 0 },
   },
   "glm-5.3": {
     id: "glm-5.3",
@@ -114,7 +166,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
     maxTokens: 131072,
     reasoning: true,
     compat: { sendSessionAffinityHeaders: false },
-    cost: { input: 3.0 / 1_000_000, output: 12.0 / 1_000_000, cacheRead: 0, cacheWrite: 0 },
+    cost: { input: 3.0, output: 12.0, cacheRead: 0, cacheWrite: 0 },
   },
   "glm-5.2": {
     id: "glm-5.2",
@@ -124,7 +176,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
     maxTokens: 131072,
     reasoning: true,
     compat: { sendSessionAffinityHeaders: false },
-    cost: { input: 3.0 / 1_000_000, output: 12.0 / 1_000_000, cacheRead: 0, cacheWrite: 0 },
+    cost: { input: 3.0, output: 12.0, cacheRead: 0, cacheWrite: 0 },
   },
   "gpt-5.5": {
     id: "gpt-5.5",
@@ -134,7 +186,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
     maxTokens: 131072,
     reasoning: true,
     compat: { sendSessionAffinityHeaders: false },
-    cost: { input: 4.0 / 1_000_000, output: 8.0 / 1_000_000, cacheRead: 0, cacheWrite: 0 },
+    cost: { input: 4.0, output: 8.0, cacheRead: 0, cacheWrite: 0 },
   },
   "claude-opus-4-8": {
     id: "claude-opus-4-8",
@@ -150,7 +202,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
       sendSessionAffinityHeaders: true,
       supportsEagerToolInputStreaming: false,
     },
-    cost: { input: 8.0 / 1_000_000, output: 40.0 / 1_000_000, cacheRead: 0, cacheWrite: 0 },
+    cost: { input: 8.0, output: 40.0, cacheRead: 0, cacheWrite: 0 },
   },
   "claude-opus-5-5": {
     id: "claude-opus-5-5",
@@ -166,7 +218,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
       sendSessionAffinityHeaders: true,
       supportsEagerToolInputStreaming: false,
     },
-    cost: { input: 12.0 / 1_000_000, output: 12.0 / 1_000_000, cacheRead: 0, cacheWrite: 0 },
+    cost: { input: 12.0, output: 12.0, cacheRead: 0, cacheWrite: 0 },
   },
   "claude-opus-5": {
     id: "claude-opus-5",
@@ -182,7 +234,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
       sendSessionAffinityHeaders: true,
       supportsEagerToolInputStreaming: false,
     },
-    cost: { input: 6.0 / 1_000_000, output: 30.0 / 1_000_000, cacheRead: 0, cacheWrite: 0 },
+    cost: { input: 6.0, output: 30.0, cacheRead: 0, cacheWrite: 0 },
   },
   "claude-opus-4-7": {
     id: "claude-opus-4-7",
@@ -198,7 +250,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
       sendSessionAffinityHeaders: true,
       supportsEagerToolInputStreaming: false,
     },
-    cost: { input: 8.0 / 1_000_000, output: 40.0 / 1_000_000, cacheRead: 0, cacheWrite: 0 },
+    cost: { input: 8.0, output: 40.0, cacheRead: 0, cacheWrite: 0 },
   },
   "claude-opus-4-6": {
     id: "claude-opus-4-6",
@@ -214,24 +266,33 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
       sendSessionAffinityHeaders: true,
       supportsEagerToolInputStreaming: false,
     },
-    cost: { input: 2.0 / 1_000_000, output: 10.0 / 1_000_000, cacheRead: 0, cacheWrite: 0 },
+    cost: { input: 2.0, output: 10.0, cacheRead: 0, cacheWrite: 0 },
   },
 };
 
 export function loadConfig(): AgentRouterConfig {
+  let cfg: AgentRouterConfig = {};
   try {
     if (fs.existsSync(CONFIG_FILE)) {
-      const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf-8"));
-      if (cfg.apiKey) return cfg;
+      const parsed = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf-8"));
+      if (parsed && typeof parsed === "object") {
+        cfg = parsed;
+      }
     }
-    const authPath = path.join(process.env.HOME || "", ".pi/agent/auth.json");
-    if (fs.existsSync(authPath)) {
-      const auth = JSON.parse(fs.readFileSync(authPath, "utf-8"));
-      const key = auth["agentrouter-openai"]?.key || auth["agentrouter-clode"]?.key;
-      if (key) return { apiKey: key };
+    if (!cfg.apiKey) {
+      const authPath = path.join(process.env.HOME || "", ".pi/agent/auth.json");
+      if (fs.existsSync(authPath)) {
+        const auth = JSON.parse(fs.readFileSync(authPath, "utf-8"));
+        const key =
+          auth["agentrouter"]?.key ||
+          auth["agentrouter-openai"]?.key ||
+          auth["agentrouter-clode"]?.key ||
+          auth["agentrouter-gemini"]?.key;
+        if (key) cfg.apiKey = key;
+      }
     }
   } catch {}
-  return {};
+  return cfg;
 }
 
 export function saveConfig(cfg: AgentRouterConfig): void {
@@ -250,8 +311,10 @@ export function saveConfig(cfg: AgentRouterConfig): void {
           auth = JSON.parse(fs.readFileSync(authPath, "utf-8"));
         } catch {}
       }
-      auth["agentrouter-openai"] = { type: "api_key", key: cfg.apiKey };
-      auth["agentrouter-clode"] = { type: "api_key", key: cfg.apiKey };
+      auth["agentrouter"] = { type: "api_key", key: cfg.apiKey };
+      delete auth["agentrouter-openai"];
+      delete auth["agentrouter-clode"];
+      delete auth["agentrouter-gemini"];
       fs.writeFileSync(authPath, JSON.stringify(auth, null, 2), "utf-8");
     }
   } catch {}
@@ -260,6 +323,28 @@ export function saveConfig(cfg: AgentRouterConfig): void {
 export function normalizeApiKey(key?: string): string {
   if (!key) return "";
   return key.trim().replace(/^["']|["']$/g, "").trim();
+}
+
+export function normalizeAgentRouterOrigin(raw?: string): string {
+  if (!raw || typeof raw !== "string") return DEFAULT_AGENTROUTER_ORIGIN;
+  const cleaned = raw
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\/v1beta$/i, "")
+    .replace(/\/v1$/i, "")
+    .replace(/\/+$/, "");
+  return cleaned || DEFAULT_AGENTROUTER_ORIGIN;
+}
+
+export function getAgentRouterOrigin(override?: string): string {
+  const raw = override || process.env.AGENTROUTER_BASE_URL || loadConfig().baseUrl || DEFAULT_AGENTROUTER_ORIGIN;
+  return normalizeAgentRouterOrigin(raw);
+}
+
+export function extractModelFromUrl(urlStr: string): string {
+  if (!urlStr || typeof urlStr !== "string") return "";
+  const m = urlStr.match(/\/models\/([^/:?]+)/);
+  return m ? m[1] : "";
 }
 
 export function loadCachedPricing(): ApiPricingModel[] | null {
@@ -326,25 +411,20 @@ export function fixPackagePriorityInSettings(): boolean {
   return false;
 }
 
-export const FLAGSHIP_MODELS: string[] = [
-  "agentrouter-openai/deepseek-v4-flash",
-  "agentrouter-openai/gpt-6-astra",
-  "agentrouter-openai/gpt-6.1-sol",
-  "agentrouter-openai/gpt-5.6-sol",
-  "agentrouter-clode/claude-opus-5-5",
-];
+export const LEGACY_PROVIDER_NAMES = ["agentrouter-openai", "agentrouter-clode", "agentrouter-gemini"] as const;
 
-export const DECOMMISSIONED_MODELS: string[] = [
-  "agentrouter-clode/claude-opus-5",
-  "agentrouter-clode/claude-opus-4-8",
-  "agentrouter-clode/claude-opus-4-7",
-  "agentrouter-clode/claude-opus-4-6",
-  "agentrouter-openai/glm-5.3",
-  "agentrouter-openai/glm-5.2",
-  "agentrouter-openai/gpt-5.5",
+export const FLAGSHIP_MODELS: string[] = [
+  "agentrouter/gpt-6.2-sol",
+  "agentrouter/deepseek-v4.1-flash",
 ];
 
 export const DECOMMISSIONED_MODEL_IDS = new Set<string>([
+  "gpt-6.1-sol",
+  "gpt-6-astra",
+  "gpt-5.6-sol",
+  "claude-opus-5-5",
+  "deepseek-v4-flash",
+  "deepseek-v4f",
   "claude-opus-5",
   "claude-opus-4-8",
   "claude-opus-4-7",
@@ -354,33 +434,113 @@ export const DECOMMISSIONED_MODEL_IDS = new Set<string>([
   "gpt-5.5",
 ]);
 
-export function syncEnabledModelsInSettings(): { added: string[]; removed: string[]; count: number } {
+export function normalizeEnabledModelsList(entries: unknown[]): {
+  normalized: string[];
+  removed: string[];
+  modified: boolean;
+} {
+  const normalized: string[] = [];
+  const removed: string[] = [];
+  const seen = new Set<string>();
+  let modified = false;
+
+  for (const entry of entries) {
+    if (typeof entry !== "string") {
+      modified = true;
+      continue;
+    }
+    const slashIdx = entry.indexOf("/");
+    if (slashIdx !== -1) {
+      const prov = entry.slice(0, slashIdx);
+      const modelId = entry.slice(slashIdx + 1);
+      if (prov === "agentrouter" || (LEGACY_PROVIDER_NAMES as readonly string[]).includes(prov)) {
+        if (DECOMMISSIONED_MODEL_IDS.has(modelId)) {
+          removed.push(entry);
+          modified = true;
+          continue;
+        }
+        const unified = `agentrouter/${modelId}`;
+        if (unified !== entry) modified = true;
+        if (!seen.has(unified)) {
+          seen.add(unified);
+          normalized.push(unified);
+        } else {
+          modified = true;
+        }
+        continue;
+      }
+    }
+    if (!seen.has(entry)) {
+      seen.add(entry);
+      normalized.push(entry);
+    } else {
+      modified = true;
+    }
+  }
+
+  return { normalized, removed, modified };
+}
+
+export function syncEnabledModelsInSettings(includeAll: boolean = false): {
+  added: string[];
+  removed: string[];
+  count: number;
+} {
   try {
     if (!fs.existsSync(SETTINGS_FILE)) return { added: [], removed: [], count: 0 };
     const settings = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf-8"));
-    if (!Array.isArray(settings.enabledModels)) return { added: [], removed: [], count: 0 };
+    let modified = false;
+
+    const targetModels = includeAll
+      ? (() => {
+          const cached = loadCachedPricing();
+          const ids =
+            cached && cached.length > 0
+              ? cached.map((p) => p.model_name).filter((id) => !DECOMMISSIONED_MODEL_IDS.has(id))
+              : Object.keys(KNOWN_MODEL_SPECS).filter((id) => !DECOMMISSIONED_MODEL_IDS.has(id));
+          return ids.map((id) => `agentrouter/${id}`);
+        })()
+      : FLAGSHIP_MODELS;
 
     const added: string[] = [];
-    for (const m of FLAGSHIP_MODELS) {
-      if (!settings.enabledModels.includes(m)) {
-        settings.enabledModels.push(m);
-        added.push(m);
+    let removed: string[] = [];
+    if (Array.isArray(settings.enabledModels)) {
+      const norm = normalizeEnabledModelsList(settings.enabledModels);
+      const seen = new Set<string>(norm.normalized);
+      const normalized = [...norm.normalized];
+      removed = norm.removed;
+      if (norm.modified) modified = true;
+
+      for (const m of targetModels) {
+        if (!seen.has(m)) {
+          seen.add(m);
+          normalized.push(m);
+          added.push(m);
+          modified = true;
+        }
+      }
+      settings.enabledModels = normalized;
+    }
+
+    if (
+      typeof settings.defaultProvider === "string" &&
+      (settings.defaultProvider === "agentrouter" || (LEGACY_PROVIDER_NAMES as readonly string[]).includes(settings.defaultProvider))
+    ) {
+      if (settings.defaultProvider !== "agentrouter") {
+        settings.defaultProvider = "agentrouter";
+        modified = true;
+      }
+      if (typeof settings.defaultModel === "string" && DECOMMISSIONED_MODEL_IDS.has(settings.defaultModel)) {
+        settings.defaultModel = "gpt-6.2-sol";
+        modified = true;
       }
     }
 
-    const removed: string[] = [];
-    for (const decomm of DECOMMISSIONED_MODELS) {
-      const decommIndex = settings.enabledModels.indexOf(decomm);
-      if (decommIndex !== -1) {
-        settings.enabledModels.splice(decommIndex, 1);
-        removed.push(decomm);
-      }
-    }
-
-    if (added.length > 0 || removed.length > 0) {
+    if (modified) {
       fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2), "utf-8");
     }
-    return { added, removed, count: settings.enabledModels.length };
+    const count = Array.isArray(settings.enabledModels) ? settings.enabledModels.length : 0;
+    return { added, removed, count };
   } catch {
     return { added: [], removed: [], count: 0 };
   }
@@ -415,7 +575,15 @@ export function setLastRequestEndTime(ts: number, target: string = "agentrouter"
 export function isAgentRouterUrl(urlStr?: string): boolean {
   if (!urlStr || typeof urlStr !== "string") return false;
   const lower = urlStr.toLowerCase();
-  return lower.includes("agentrouter.org") || lower.includes("air-outer.com");
+  if (lower.includes("agentrouter.org") || lower.includes("air-outer.com")) return true;
+  try {
+    const customOrigin = process.env.AGENTROUTER_BASE_URL || loadConfig().baseUrl;
+    if (customOrigin) {
+      const host = new URL(normalizeAgentRouterOrigin(customOrigin)).host.toLowerCase();
+      if (host && lower.includes(host)) return true;
+    }
+  } catch {}
+  return false;
 }
 
 export function isAgentRouter(providerName?: string, baseUrl?: string): boolean {
@@ -845,6 +1013,7 @@ export let sessionAnchor: string | null = null;
 export let wafNotified = false;
 export let lastWafBlockTime = 0;
 export let streamCrashRetryCount = 0;
+export const failedModelsInStreak = new Set<string>();
 export let activeMinIntervalMs = 3500;
 try {
   const cfg = loadConfig();
@@ -862,6 +1031,7 @@ export function resetPoisonRedactionState(): void {
   wafNotified = false;
   lastWafBlockTime = 0;
   streamCrashRetryCount = 0;
+  failedModelsInStreak.clear();
 }
 
 export function triggerEscalation(sensitive: boolean = false): void {
@@ -1529,52 +1699,86 @@ export function normalizeMessagesForAgentRouter(messages: any[], isDeepSeek: boo
   enforceToolCallPairing(messages);
 }
 
-export function cleanupDeepSeekDuplicates(): {
+export function migrateLegacyProviderConfigs(): {
   cleanedSettings: boolean;
   cleanedCache: boolean;
   cleanedModelsJson: boolean;
+  migratedAuth: boolean;
 } {
   let cleanedSettings = false;
   let cleanedCache = false;
   let cleanedModelsJson = false;
+  let migratedAuth = false;
+  const isDeepSeekId = (s: unknown): boolean => typeof s === "string" && s.toLowerCase().includes("deepseek");
 
-  // 1. Clean settings.json
+  // 1. Migrate auth.json legacy keys -> agentrouter
+  try {
+    const authPath = path.join(process.env.HOME || "", ".pi/agent/auth.json");
+    if (fs.existsSync(authPath)) {
+      const auth = JSON.parse(fs.readFileSync(authPath, "utf-8"));
+      let authModified = false;
+      for (const legacy of LEGACY_PROVIDER_NAMES) {
+        if (auth[legacy]) {
+          if (!auth["agentrouter"]?.key && auth[legacy]?.key) {
+            auth["agentrouter"] = { type: "api_key", key: auth[legacy].key };
+          }
+          delete auth[legacy];
+          authModified = true;
+        }
+      }
+      if (authModified) {
+        fs.writeFileSync(authPath, JSON.stringify(auth, null, 2), "utf-8");
+        migratedAuth = true;
+      }
+    }
+  } catch {}
+
+  // 2. Migrate settings.json (defaultProvider, enabledModels, subagents.agentOverrides)
   try {
     if (fs.existsSync(SETTINGS_FILE)) {
       const settings = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf-8"));
       let modified = false;
 
       if (Array.isArray(settings.enabledModels)) {
-        const clodeIdx = settings.enabledModels.indexOf("agentrouter-clode/deepseek-v4-flash");
-        if (clodeIdx !== -1) {
-          settings.enabledModels.splice(clodeIdx, 1);
-          modified = true;
-        }
-        // Deduplicate enabledModels
-        const seen = new Set<string>();
-        const deduped: string[] = [];
-        for (const m of settings.enabledModels) {
-          if (!seen.has(m)) {
-            seen.add(m);
-            deduped.push(m);
-          } else {
-            modified = true;
-          }
-        }
-        settings.enabledModels = deduped;
+        const norm = normalizeEnabledModelsList(settings.enabledModels);
+        if (norm.modified) modified = true;
+        settings.enabledModels = norm.normalized;
       }
 
       if (settings.subagents && typeof settings.subagents === "object" && settings.subagents.agentOverrides) {
         for (const override of Object.values(settings.subagents.agentOverrides)) {
-          if ((override as any)?.model === "agentrouter-clode/deepseek-v4-flash") {
-            (override as any).model = "agentrouter-openai/deepseek-v4-flash";
-            modified = true;
+          const ovModel = (override as any)?.model;
+          if (typeof ovModel === "string") {
+            const slashIdx = ovModel.indexOf("/");
+            if (slashIdx !== -1) {
+              const prov = ovModel.slice(0, slashIdx);
+              const modelId = ovModel.slice(slashIdx + 1);
+              if (prov === "agentrouter" || (LEGACY_PROVIDER_NAMES as readonly string[]).includes(prov)) {
+                const targetId = DECOMMISSIONED_MODEL_IDS.has(modelId) ? "gpt-6.2-sol" : modelId;
+                const unified = `agentrouter/${targetId}`;
+                if (unified !== ovModel) {
+                  (override as any).model = unified;
+                  modified = true;
+                }
+              }
+            }
           }
         }
       }
 
-      if (settings.defaultProvider === "agentrouter-clode" && settings.defaultModel === "deepseek-v4-flash") {
-        settings.defaultProvider = "agentrouter-openai";
+      if (
+        typeof settings.defaultProvider === "string" &&
+        (LEGACY_PROVIDER_NAMES as readonly string[]).includes(settings.defaultProvider)
+      ) {
+        settings.defaultProvider = "agentrouter";
+        modified = true;
+      }
+      if (
+        settings.defaultProvider === "agentrouter" &&
+        typeof settings.defaultModel === "string" &&
+        DECOMMISSIONED_MODEL_IDS.has(settings.defaultModel)
+      ) {
+        settings.defaultModel = "gpt-6.2-sol";
         modified = true;
       }
 
@@ -1585,41 +1789,51 @@ export function cleanupDeepSeekDuplicates(): {
     }
   } catch {}
 
-  // 2. Clean MODELS_CACHE_FILE (.agentrouter-models-cache.json)
+  // 3. Clean MODELS_CACHE_FILE (.agentrouter-models-cache.json)
   try {
     if (fs.existsSync(MODELS_CACHE_FILE)) {
       const cacheData = JSON.parse(fs.readFileSync(MODELS_CACHE_FILE, "utf-8"));
       if (Array.isArray(cacheData)) {
         let modified = false;
+        const filtered: any[] = [];
         for (const item of cacheData) {
-          if (item && item.model_name === "deepseek-v4-flash") {
+          if (item && typeof item.model_name === "string" && DECOMMISSIONED_MODEL_IDS.has(item.model_name)) {
+            modified = true;
+            continue;
+          }
+          if (item && isDeepSeekId(item.model_name)) {
             if (Array.isArray(item.supported_endpoint_types) && item.supported_endpoint_types.includes("anthropic")) {
               item.supported_endpoint_types = item.supported_endpoint_types.filter((t: string) => t !== "anthropic");
               modified = true;
             }
           }
+          filtered.push(item);
         }
         if (modified) {
-          fs.writeFileSync(MODELS_CACHE_FILE, JSON.stringify(cacheData, null, 2), "utf-8");
+          if (filtered.length === 0) {
+            fs.unlinkSync(MODELS_CACHE_FILE);
+          } else {
+            fs.writeFileSync(MODELS_CACHE_FILE, JSON.stringify(filtered, null, 2), "utf-8");
+          }
           cleanedCache = true;
         }
       }
     }
   } catch {}
 
-  // 3. Clean models.json (if present)
+  // 4. Clean legacy providers in models.json (if present)
   try {
     const modelsJsonPath = path.join(process.env.HOME || "", ".pi/agent/models.json");
     if (fs.existsSync(modelsJsonPath)) {
       const modelsJson = JSON.parse(fs.readFileSync(modelsJsonPath, "utf-8"));
       let modified = false;
-      if (modelsJson?.providers?.["agentrouter-clode"]?.models) {
-        const origLen = modelsJson.providers["agentrouter-clode"].models.length;
-        modelsJson.providers["agentrouter-clode"].models = modelsJson.providers["agentrouter-clode"].models.filter(
-          (m: any) => (typeof m === "string" ? m !== "deepseek-v4-flash" : m?.id !== "deepseek-v4-flash")
-        );
-        if (modelsJson.providers["agentrouter-clode"].models.length !== origLen) {
-          modified = true;
+      if (modelsJson?.providers && typeof modelsJson.providers === "object") {
+        for (const legacy of LEGACY_PROVIDER_NAMES) {
+          const entry = modelsJson.providers[legacy];
+          if (entry && (!entry.baseUrl || isAgentRouterUrl(entry.baseUrl))) {
+            delete modelsJson.providers[legacy];
+            modified = true;
+          }
         }
       }
       if (modified) {
@@ -1629,29 +1843,16 @@ export function cleanupDeepSeekDuplicates(): {
     }
   } catch {}
 
-  return { cleanedSettings, cleanedCache, cleanedModelsJson };
-}
-
-let lastWarnedErrorTimestamp = 0;
-export function checkAndNotifyContentBlocked(errMessage: string | undefined, ctx: any): void {
-  if (!errMessage) return;
-  const now = Date.now();
-  if (now - lastWarnedErrorTimestamp < 2000) return;
-  if (errMessage.includes("content-blocked")) {
-    lastWarnedErrorTimestamp = now;
-    const tip = "[AgentRouter] Request was blocked by upstream gateway content filter (content-blocked).";
-    if (ctx?.hasUI) {
-      ctx.ui.notify(tip, "warning");
-    } else {
-      console.warn(`\n⚠️  ${tip}\n`);
-    }
-  }
+  return { cleanedSettings, cleanedCache, cleanedModelsJson, migratedAuth };
 }
 
 export async function fetchLivePricing(): Promise<ApiPricingModel[] | null> {
   try {
-    const res = await fetch("https://agentrouter.org/api/pricing", {
-      headers: { "User-Agent": getPiUserAgent() },
+    const res = await fetch(`${getAgentRouterOrigin()}/api/pricing`, {
+      headers: {
+        "User-Agent": getPiUserAgent(),
+        "x-agentrouter-probe": "1",
+      },
     });
     if (!res.ok) return null;
     const data = await res.json();
@@ -1671,11 +1872,12 @@ export async function fetchTokenUsage(apiKey: string): Promise<number | null> {
     const startDate = `${year}-${month}-01`;
     const endDate = `${year}-${month}-31`;
     const res = await fetch(
-      `https://agentrouter.org/v1/dashboard/billing/usage?start_date=${startDate}&end_date=${endDate}`,
+      `${getAgentRouterOrigin()}/v1/dashboard/billing/usage?start_date=${startDate}&end_date=${endDate}`,
       {
         headers: {
           Authorization: `Bearer ${apiKey}`,
           "User-Agent": getPiUserAgent(),
+          "x-agentrouter-probe": "1",
         },
       }
     );
@@ -1689,21 +1891,94 @@ export async function fetchTokenUsage(apiKey: string): Promise<number | null> {
   return null;
 }
 
-export function getBeijingCountdown(targetHours: number[]): string {
-  const now = new Date();
-  const beijingMs = now.getTime() + 8 * 3600 * 1000;
-  const beijingDate = new Date(beijingMs);
-  const curTotalMin = beijingDate.getUTCHours() * 60 + beijingDate.getUTCMinutes();
+export function isModelResponsesApi(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  return (
+    KNOWN_MODEL_SPECS[modelId]?.api === "openai-responses" ||
+    lower.startsWith("gpt-6") ||
+    lower.includes("-sol") ||
+    lower.includes("-astra")
+  );
+}
 
-  let minDiff = Infinity;
-  for (const th of targetHours) {
-    let diff = th * 60 - curTotalMin;
-    if (diff <= 0) diff += 24 * 60;
-    if (diff < minDiff) minDiff = diff;
+export function isSameWireApi(urlStr: string, targetModelId: string): boolean {
+  if (urlStr.includes("/v1beta/models/")) return false;
+  const targetIsGemini =
+    KNOWN_MODEL_SPECS[targetModelId]?.providerType === "gemini" ||
+    targetModelId.toLowerCase().startsWith("gemini");
+  if (targetIsGemini) return false;
+  const targetIsAnthropic =
+    KNOWN_MODEL_SPECS[targetModelId]?.providerType === "anthropic" ||
+    targetModelId.toLowerCase().startsWith("claude");
+  const targetIsResponses = !targetIsAnthropic && isModelResponsesApi(targetModelId);
+  if (urlStr.includes("/messages")) return targetIsAnthropic;
+  if (urlStr.includes("/responses")) return targetIsResponses;
+  if (urlStr.includes("/chat/completions")) return !targetIsAnthropic && !targetIsResponses;
+  return false;
+}
+
+export function getFallbackModelId(
+  currentModelId?: string,
+  pricing?: ApiPricingModel[] | null,
+  excludeModels?: Set<string>
+): string | null {
+  const list = pricing ?? loadCachedPricing();
+  const candidates: string[] = [];
+  const customFallback = loadConfig().fallbackModel?.trim();
+  const preferred: string[] = [];
+  if (customFallback && !DECOMMISSIONED_MODEL_IDS.has(customFallback)) {
+    preferred.push(customFallback);
+    if (customFallback !== currentModelId && !excludeModels?.has(customFallback)) {
+      return customFallback;
+    }
   }
-  const h = Math.floor(minDiff / 60);
-  const m = minDiff % 60;
-  return `${h}h ${m}m`;
+  for (const d of ["gpt-6.2-sol", "deepseek-v4.1-flash"]) {
+    if (!preferred.includes(d)) preferred.push(d);
+  }
+
+  if (list && list.length > 0) {
+    const byName = new Map(list.map((m) => [m.model_name, m]));
+    for (const p of preferred) {
+      if (byName.has(p)) candidates.push(p);
+    }
+    for (const m of list) {
+      const id = m.model_name;
+      if (candidates.includes(id) || DECOMMISSIONED_MODEL_IDS.has(id)) continue;
+      const isAnthropicOnly =
+        id.toLowerCase().startsWith("claude") ||
+        (m.supported_endpoint_types?.includes("anthropic") && !m.supported_endpoint_types?.includes("openai"));
+      if (isAnthropicOnly) continue;
+      if (!m.enable_groups?.length || m.enable_groups.includes("default")) {
+        candidates.push(id);
+      }
+    }
+    if (candidates.length === 0) {
+      for (const m of list) {
+        const id = m.model_name;
+        if (candidates.includes(id) || DECOMMISSIONED_MODEL_IDS.has(id)) continue;
+        const isAnthropicOnly =
+          id.toLowerCase().startsWith("claude") ||
+          (m.supported_endpoint_types?.includes("anthropic") && !m.supported_endpoint_types?.includes("openai"));
+        if (!isAnthropicOnly) {
+          candidates.push(id);
+        }
+      }
+    }
+  } else {
+    candidates.push(...preferred);
+  }
+
+  for (const id of candidates) {
+    if (id !== currentModelId && !excludeModels?.has(id)) return id;
+  }
+  return null;
+}
+
+export function formatModelGroups(groups?: string[]): string {
+  if (!Array.isArray(groups) || groups.length === 0) return "default";
+  if (groups.includes("default")) return "default+";
+  const filtered = groups.filter((g) => g !== "test");
+  return (filtered.length > 0 ? filtered : groups).join(", ");
 }
 
 export interface ModelProbeResult {
@@ -1717,32 +1992,46 @@ export async function probeModelQuota(
   modelId: string,
   apiKey: string,
   isAnthropic: boolean,
-  isResponsesApi?: boolean
+  isResponsesApi?: boolean,
+  isGemini?: boolean
 ): Promise<ModelProbeResult> {
-  const isResponses =
-    isResponsesApi ??
-    (KNOWN_MODEL_SPECS[modelId]?.api === "openai-responses" ||
-      modelId.startsWith("gpt-6") ||
-      modelId.includes("-sol"));
+  const isNativeGemini =
+    !isAnthropic &&
+    (isGemini ??
+      (KNOWN_MODEL_SPECS[modelId]?.providerType === "gemini" ||
+        modelId.toLowerCase().startsWith("gemini")));
+  const isResponses = !isNativeGemini && (isResponsesApi ?? isModelResponsesApi(modelId));
 
-  let url = "https://agentrouter.org/v1/chat/completions";
+  const origin = getAgentRouterOrigin();
+  let url = `${origin}/v1/chat/completions`;
   if (isAnthropic) {
-    url = "https://agentrouter.org/v1/messages";
+    url = `${origin}/v1/messages`;
+  } else if (isNativeGemini) {
+    url = `${origin}/v1beta/models/${modelId}:generateContent`;
   } else if (isResponses) {
-    url = "https://agentrouter.org/v1/responses";
+    url = `${origin}/v1/responses`;
   }
 
-  const headers = isAnthropic
+  const headers: Record<string, string> = isAnthropic
     ? {
         "Content-Type": "application/json",
         "x-api-key": apiKey,
         "anthropic-version": "2023-06-01",
         "User-Agent": getPiUserAgent(),
+        "x-agentrouter-probe": "1",
+      }
+    : isNativeGemini
+    ? {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+        "User-Agent": getPiUserAgent(),
+        "x-agentrouter-probe": "1",
       }
     : {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
         "User-Agent": getPiUserAgent(),
+        "x-agentrouter-probe": "1",
       };
 
   let body: any;
@@ -1752,6 +2041,14 @@ export async function probeModelQuota(
       system: CANONICAL_PI_HEADER,
       messages: [{ role: "user", content: "ping" }],
       max_tokens: 16,
+    };
+  } else if (isNativeGemini) {
+    body = {
+      contents: [{ role: "user", parts: [{ text: "ping" }] }],
+      generationConfig: {
+        maxOutputTokens: 16,
+        thinkingConfig: { thinkingBudget: 128 },
+      },
     };
   } else if (isResponses) {
     body = {
@@ -1822,8 +2119,6 @@ function arDebugLog(msg: string): void {
   } catch {}
 }
 
-export let lastAgentRouterCookie = "";
-export let activeAgentRouterThinkingFormat: "openai" | "claude" = "openai";
 export let activeExtensionContext: any = null;
 export let activeExtensionApi: ExtensionAPI | null = null;
 
@@ -1856,79 +2151,6 @@ export async function safeResumeTurn(promptText: string = "Continue"): Promise<v
       await (activeExtensionApi as any).sendUserMessage(promptText);
     } catch (e: any) {
       arDebugLog(`[safeResumeTurn] fallback error: ${e?.message || e}`);
-    }
-  }
-}
-
-export function getActiveAgentRouterThinkingFormat(): "openai" | "claude" {
-  return "openai";
-}
-
-export function setActiveAgentRouterThinkingFormat(_format: "openai" | "claude"): void {
-  activeAgentRouterThinkingFormat = "openai";
-}
-
-export function getLastAgentRouterCookie(): string {
-  return lastAgentRouterCookie;
-}
-
-export function setLastAgentRouterCookie(cookie: string): void {
-  lastAgentRouterCookie = cookie;
-}
-
-export function extractCookieFromResponse(res: Response): string | null {
-  try {
-    const rawSetCookie = res.headers.get("set-cookie");
-    if (rawSetCookie) {
-      const match = rawSetCookie.match(/(acw_tc=[^;]+)/i);
-      if (match) {
-        return match[1];
-      }
-    }
-  } catch {}
-  return null;
-}
-
-export function attachCookieToHeaders(headers: unknown, cookieStr: string): void {
-  if (!headers || !cookieStr) return;
-  if (headers instanceof Headers) {
-    const existing = headers.get("cookie");
-    if (!existing) {
-      headers.set("cookie", cookieStr);
-    } else if (!existing.includes(cookieStr.split("=")[0])) {
-      headers.set("cookie", `${existing}; ${cookieStr}`);
-    }
-    return;
-  }
-  if (Array.isArray(headers)) {
-    let found = false;
-    for (const pair of headers) {
-      if (typeof pair[0] === "string" && pair[0].toLowerCase() === "cookie") {
-        found = true;
-        if (!pair[1].includes(cookieStr.split("=")[0])) {
-          pair[1] = `${pair[1]}; ${cookieStr}`;
-        }
-        break;
-      }
-    }
-    if (!found) {
-      headers.push(["Cookie", cookieStr]);
-    }
-    return;
-  }
-  if (typeof headers === "object") {
-    let found = false;
-    for (const [k, v] of Object.entries(headers)) {
-      if (k.toLowerCase() === "cookie") {
-        found = true;
-        if (typeof v === "string" && !v.includes(cookieStr.split("=")[0])) {
-          (headers as any)[k] = `${v}; ${cookieStr}`;
-        }
-        break;
-      }
-    }
-    if (!found) {
-      (headers as any)["Cookie"] = cookieStr;
     }
   }
 }
@@ -2230,8 +2452,22 @@ export function installAgentRouterFetchHook(): void {
         }
       }
 
+      if (init?.headers && getHeader(init.headers, "x-agentrouter-probe")) {
+        if (init.headers instanceof Headers) {
+          init.headers.delete("x-agentrouter-probe");
+        } else if (Array.isArray(init.headers)) {
+          init.headers = init.headers.filter(([k]) => k.toLowerCase() !== "x-agentrouter-probe");
+        } else {
+          for (const k of Object.keys(init.headers)) {
+            if (k.toLowerCase() === "x-agentrouter-probe") {
+              delete (init.headers as Record<string, string>)[k];
+            }
+          }
+        }
+        return callFetch(input, init);
+      }
+
       if (Date.now() - lastRateLimitTime < 120000 && rateLimitSalt > 0) {
-        lastAgentRouterCookie = "";
         if (init?.headers) {
           removeHeader(init.headers, "cookie");
           removeHeader(init.headers, "x-session-affinity");
@@ -2288,7 +2524,8 @@ export function installAgentRouterFetchHook(): void {
               if (isDeepSeek && (init.body.includes("Ключевое") || init.body.includes("ключевое"))) {
                 init.body = init.body.replace(/Ключевое/g, "Главное").replace(/ключевое/g, "главное");
               }
-              arDebugLog(`[FetchHook] Chat turn intercepted: model=${modelId} origLen=${origLen} newLen=${init.body.length}`);
+              const loggedModel = modelId || extractModelFromUrl(urlStr);
+              arDebugLog(`[FetchHook] Chat turn intercepted: model=${loggedModel} origLen=${origLen} newLen=${init.body.length}`);
             } else {
               if (Array.isArray(body.tools) && body.tools.length > 0) {
                 sanitizeOpenAiTools(body.tools);
@@ -2309,10 +2546,17 @@ export function installAgentRouterFetchHook(): void {
       }
     }
 
+    const reqSignal =
+      init?.signal ??
+      (typeof input !== "string" && !(input instanceof URL) ? (input as Request)?.signal : undefined);
+
     let response: Response;
     try {
       response = await callFetch(input, init);
     } catch (networkErr: any) {
+      if (reqSignal?.aborted || networkErr?.name === "AbortError") {
+        throw networkErr;
+      }
       if (isAgentRouterUrl(urlStr)) {
         arDebugLog(`[FetchHook] Initial fetch network error: ${networkErr.message}. Entering retry loop...`);
         response = new Response(
@@ -2352,10 +2596,6 @@ export function installAgentRouterFetchHook(): void {
           }
 
           if (!isError) {
-            const okCookie = extractCookieFromResponse(response);
-            if (okCookie) {
-              lastAgentRouterCookie = okCookie;
-            }
             return response;
           }
 
@@ -2443,42 +2683,59 @@ export function installAgentRouterFetchHook(): void {
                 currentModelId = parsed.model || "";
               } catch {}
             }
-            if (!currentModelId) currentModelId = activeExtensionContext?.model?.id || "модель";
+            if (!currentModelId) currentModelId = extractModelFromUrl(urlStr) || activeExtensionContext?.model?.id || "модель";
 
-            if (currentModelId !== "gpt-6.1-sol") {
+            const isModelAccess403 =
+              errorStatus === 403 &&
+              (lowerText.includes("无权访问模型") || (!lowerText.includes("quota") && !lowerText.includes("额度")));
+            const fallbackModelId = getFallbackModelId(currentModelId);
+            if (fallbackModelId) {
               const quotaOptions = [
-                "🔀 Переключиться на gpt-6.1-sol (безлимитно)",
+                `🔀 Переключиться на ${fallbackModelId}`,
                 "⏹️ Остановиться",
               ];
               let choice: string | undefined;
               try {
+                const dialogTitle = isModelAccess403
+                  ? `[AgentRouter] Модель ${currentModelId} недоступна для этого токена или группы аккаунта (403 Forbidden).`
+                  : `[AgentRouter] Исчерпана квота на модель ${currentModelId} (402 Quota Exhausted).`;
                 choice = await activeExtensionContext.ui.select(
-                  `[AgentRouter] Исчерпана суточная квота на модель ${currentModelId} (402 Quota Exhausted).`,
-                  quotaOptions
+                  dialogTitle,
+                  quotaOptions,
+                  reqSignal ? { signal: reqSignal } : undefined
                 );
               } catch (err: any) {
                 arDebugLog(`[FetchHook] 402 select error: ${err?.message || err}`);
               }
 
               if (choice?.startsWith("🔀")) {
-                if (init && typeof init.body === "string") {
-                  try {
-                    const bodyObj = JSON.parse(init.body);
-                    bodyObj.model = "gpt-6.1-sol";
-                    init.body = JSON.stringify(bodyObj);
-                  } catch {}
-                }
                 try {
-                  const newModel = activeExtensionContext.modelRegistry?.find("agentrouter-openai", "gpt-6.1-sol") ||
-                                   activeExtensionContext.modelRegistry?.find("agentrouter", "gpt-6.1-sol");
+                  const newModel = activeExtensionContext.modelRegistry?.find("agentrouter", fallbackModelId);
                   if (newModel && activeExtensionApi) {
                     await activeExtensionApi.setModel(newModel);
                   }
                 } catch {}
-                if (activeExtensionContext?.ui?.notify) {
-                  activeExtensionContext.ui.notify("[AgentRouter] Переключено на безлимитную gpt-6.1-sol. Повторяем запрос...", "info");
+                if (isSameWireApi(urlStr, fallbackModelId)) {
+                  if (init && typeof init.body === "string") {
+                    try {
+                      const bodyObj = JSON.parse(init.body);
+                      bodyObj.model = fallbackModelId;
+                      init.body = JSON.stringify(bodyObj);
+                    } catch {}
+                  }
+                  if (activeExtensionContext?.ui?.notify) {
+                    activeExtensionContext.ui.notify(`[AgentRouter] Переключено на ${fallbackModelId}. Повторяем запрос...`, "info");
+                  }
+                  switchedOnQuota = true;
+                } else {
+                  if (activeExtensionContext?.ui?.notify) {
+                    activeExtensionContext.ui.notify(`[AgentRouter] Переключено на ${fallbackModelId}. Продолжаем ход...`, "info");
+                  }
+                  setTimeout(() => {
+                    safeResumeTurn("Continue").catch(() => {});
+                  }, 250);
+                  throw new DOMException(`Switched to ${fallbackModelId}`, "AbortError");
                 }
-                switchedOnQuota = true;
               }
             }
           }
@@ -2530,7 +2787,6 @@ export function installAgentRouterFetchHook(): void {
 
           arDebugLog(`[FetchHook] Caught retryable upstream ${errorStatus} (attempt ${attempt + 1}/10): ${errorText.slice(0, 100)}. Retrying...`);
 
-          lastAgentRouterCookie = "";
           if (init?.headers) {
             removeHeader(init.headers, "cookie");
             removeHeader(init.headers, "x-session-affinity");
@@ -2620,11 +2876,12 @@ export function installAgentRouterFetchHook(): void {
                   currentModelId = parsed.model || "";
                 } catch {}
               }
-              if (!currentModelId) currentModelId = activeExtensionContext?.model?.id || "модель";
+              if (!currentModelId) currentModelId = extractModelFromUrl(urlStr) || activeExtensionContext?.model?.id || "модель";
 
+              const fallbackModelId = getFallbackModelId(currentModelId);
               const options: string[] = ["⏳ Повторить сейчас"];
-              if (currentModelId !== "gpt-6.1-sol") {
-                options.push("🔀 Переключиться на gpt-6.1-sol (безлимитная)");
+              if (fallbackModelId) {
+                options.push(`🔀 Переключиться на ${fallbackModelId}`);
               }
               options.push("⏹️ Остановиться");
 
@@ -2634,7 +2891,7 @@ export function installAgentRouterFetchHook(): void {
                 choice = await activeExtensionContext.ui.select(
                   `[AgentRouter] Модель ${currentModelId} временно перегружена (429 Rate Limit).\nАвтоповтор через 60 сек... или выберите действие:`,
                   options,
-                  { timeout: 60000 }
+                  { timeout: 60000, ...(reqSignal ? { signal: reqSignal } : {}) }
                 );
               } catch (uiErr: any) {
                 arDebugLog(`[FetchHook] 429 select error: ${uiErr?.message || uiErr}`);
@@ -2643,25 +2900,34 @@ export function installAgentRouterFetchHook(): void {
 
               if (choice === "⏳ Повторить сейчас") {
                 waitMs = 0;
-              } else if (choice?.startsWith("🔀")) {
-                if (init && typeof init.body === "string") {
-                  try {
-                    const bodyObj = JSON.parse(init.body);
-                    bodyObj.model = "gpt-6.1-sol";
-                    init.body = JSON.stringify(bodyObj);
-                  } catch {}
-                }
+              } else if (choice?.startsWith("🔀") && fallbackModelId) {
                 try {
-                  const newModel = activeExtensionContext.modelRegistry?.find("agentrouter-openai", "gpt-6.1-sol") ||
-                                   activeExtensionContext.modelRegistry?.find("agentrouter", "gpt-6.1-sol");
+                  const newModel = activeExtensionContext.modelRegistry?.find("agentrouter", fallbackModelId);
                   if (newModel && activeExtensionApi) {
                     await activeExtensionApi.setModel(newModel);
                   }
                 } catch {}
-                if (activeExtensionContext?.ui?.notify) {
-                  activeExtensionContext.ui.notify("[AgentRouter] Переключено на безлимитную gpt-6.1-sol. Продолжаем ход...", "info");
+                if (isSameWireApi(urlStr, fallbackModelId)) {
+                  if (init && typeof init.body === "string") {
+                    try {
+                      const bodyObj = JSON.parse(init.body);
+                      bodyObj.model = fallbackModelId;
+                      init.body = JSON.stringify(bodyObj);
+                    } catch {}
+                  }
+                  if (activeExtensionContext?.ui?.notify) {
+                    activeExtensionContext.ui.notify(`[AgentRouter] Переключено на ${fallbackModelId}. Продолжаем ход...`, "info");
+                  }
+                  waitMs = 0;
+                } else {
+                  if (activeExtensionContext?.ui?.notify) {
+                    activeExtensionContext.ui.notify(`[AgentRouter] Переключено на ${fallbackModelId}. Продолжаем ход...`, "info");
+                  }
+                  setTimeout(() => {
+                    safeResumeTurn("Continue").catch(() => {});
+                  }, 250);
+                  throw new DOMException(`Switched to ${fallbackModelId}`, "AbortError");
                 }
-                waitMs = 0;
               } else if (choice?.startsWith("⏹️")) {
                 shouldStopFromDialog = true;
               } else if (choice === undefined) {
@@ -2723,14 +2989,35 @@ export function installAgentRouterFetchHook(): void {
             break;
           }
 
+          if (reqSignal?.aborted) {
+            throw reqSignal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+          }
+
           if (waitMs > 0) {
             arDebugLog(`[FetchHook] Waiting ${Math.round(waitMs / 1000)}s before retry attempt ${attempt + 1}...`);
-            await new Promise((resolve) => setTimeout(resolve, waitMs));
+            await new Promise<void>((resolve, reject) => {
+              if (reqSignal?.aborted) {
+                reject(reqSignal.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+                return;
+              }
+              const timer = setTimeout(() => {
+                reqSignal?.removeEventListener("abort", onAbort);
+                resolve();
+              }, waitMs);
+              const onAbort = () => {
+                clearTimeout(timer);
+                reject(reqSignal?.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+              };
+              reqSignal?.addEventListener("abort", onAbort, { once: true });
+            });
           }
           setLastRequestEndTime(Date.now());
           try {
             response = await callFetch(input, init);
           } catch (retryNetworkErr: any) {
+            if (reqSignal?.aborted || retryNetworkErr?.name === "AbortError") {
+              throw retryNetworkErr;
+            }
             arDebugLog(`[FetchHook] Retry attempt ${attempt + 1} network error: ${retryNetworkErr.message}`);
             response = new Response(
               JSON.stringify({ error: { message: retryNetworkErr.message || "Network connection dropped" } }),
@@ -2742,16 +3029,12 @@ export function installAgentRouterFetchHook(): void {
             );
           }
         } catch (err: any) {
+          if (reqSignal?.aborted || err?.name === "AbortError") {
+            throw err;
+          }
           arDebugLog(`[FetchHook] Retry loop error: ${err?.message || err}`);
           break;
         }
-      }
-    }
-
-    if (isAgentRouterUrl(urlStr)) {
-      const okCookie = extractCookieFromResponse(response);
-      if (okCookie) {
-        lastAgentRouterCookie = okCookie;
       }
     }
 
@@ -2777,9 +3060,155 @@ export function installAgentRouterFetchHook(): void {
 
 installAgentRouterFetchHook();
 
+export function buildModelsFromPricing(
+  apiPricing: ApiPricingModel[] | null,
+  originOverride?: string
+): {
+  models: any[];
+  newModels: string[];
+} {
+  const origin = getAgentRouterOrigin(originOverride);
+  const models: any[] = [];
+  const newModels: string[] = [];
+  const processed = new Set<string>();
+
+  const buildSpecModel = (spec: ModelSpec, inCost: number, outCost: number) => {
+    const isGemini = spec.providerType === "gemini";
+    const isAnthropic = spec.providerType === "anthropic";
+    const baseUrl = isGemini
+      ? `${origin}/v1beta`
+      : isAnthropic
+      ? origin
+      : `${origin}/v1`;
+    const api =
+      spec.api ??
+      (isGemini ? "google-generative-ai" : isAnthropic ? "anthropic-messages" : "openai-completions");
+
+    const modelObj: any = {
+      id: spec.id,
+      name: spec.name,
+      api,
+      baseUrl,
+      reasoning: spec.reasoning,
+      input: spec.input || ["text"],
+      contextWindow: spec.contextWindow,
+      maxTokens: spec.maxTokens,
+      cost: { input: inCost, output: outCost, cacheRead: 0, cacheWrite: 0 },
+    };
+    if (spec.compat) {
+      modelObj.compat = spec.compat;
+    } else if (!isGemini) {
+      modelObj.compat = isAnthropic
+        ? {
+            forceAdaptiveThinking: true,
+            allowEmptySignature: true,
+            sendSessionAffinityHeaders: true,
+            supportsEagerToolInputStreaming: false,
+          }
+        : { sendSessionAffinityHeaders: false };
+    }
+    if (spec.thinkingLevelMap) {
+      modelObj.thinkingLevelMap = { ...spec.thinkingLevelMap };
+    }
+    if (spec.headers) {
+      modelObj.headers = { ...spec.headers };
+    }
+    return modelObj;
+  };
+
+  if (apiPricing && apiPricing.length > 0) {
+    for (const item of apiPricing) {
+      const id = item.model_name;
+      processed.add(id);
+      const spec = KNOWN_MODEL_SPECS[id];
+
+      const inCost = (item.model_ratio * 2.0);
+      const outCost = (item.model_ratio * item.completion_ratio * 2.0);
+
+      if (spec) {
+        models.push(buildSpecModel(spec, inCost, outCost));
+      } else {
+        newModels.push(id);
+        const lower = id.toLowerCase();
+        const isAnthropic =
+          lower.startsWith("claude") ||
+          (item.supported_endpoint_types.includes("anthropic") && !item.supported_endpoint_types.includes("openai"));
+        const isGemini =
+          !isAnthropic &&
+          (lower.startsWith("gemini") || item.supported_endpoint_types.includes("gemini"));
+        const isResponses = !isAnthropic && !isGemini && isModelResponsesApi(id);
+        const isVision =
+          lower.includes("vision") ||
+          lower.startsWith("claude") ||
+          lower.startsWith("gpt-6") ||
+          lower.startsWith("gemini") ||
+          lower.startsWith("deepseek-v4");
+        const isLargeContext =
+          lower.startsWith("gpt-6") ||
+          lower.startsWith("gemini") ||
+          lower.startsWith("deepseek-v4") ||
+          lower.startsWith("claude");
+        const modelObj: any = {
+          id,
+          name: id,
+          api: isGemini
+            ? "google-generative-ai"
+            : isAnthropic
+            ? "anthropic-messages"
+            : isResponses
+            ? "openai-responses"
+            : "openai-completions",
+          baseUrl: isGemini
+            ? `${origin}/v1beta`
+            : isAnthropic
+            ? origin
+            : `${origin}/v1`,
+          reasoning: true,
+          input: isVision ? ["text", "image"] : ["text"],
+          contextWindow: isLargeContext ? 1048576 : 131072,
+          maxTokens: lower.startsWith("gpt-6") ? 128000 : isLargeContext ? 65536 : 16384,
+          cost: { input: inCost, output: outCost, cacheRead: 0, cacheWrite: 0 },
+        };
+        if (isAnthropic) {
+          modelObj.compat = {
+            forceAdaptiveThinking: true,
+            allowEmptySignature: true,
+            sendSessionAffinityHeaders: true,
+          };
+        } else if (!isGemini) {
+          modelObj.compat = { sendSessionAffinityHeaders: false };
+        }
+        models.push(modelObj);
+      }
+    }
+  }
+
+  // Register any known non-decommissioned models that were not in live pricing
+  // so that settings.json and enabledModels do not trigger "No models match pattern" warnings.
+  for (const [id, spec] of Object.entries(KNOWN_MODEL_SPECS)) {
+    if (DECOMMISSIONED_MODEL_IDS.has(id)) continue;
+    if (!processed.has(id)) {
+      processed.add(id);
+      const inCost = spec.cost?.input ?? 0;
+      const outCost = spec.cost?.output ?? 0;
+      models.push(buildSpecModel(spec, inCost, outCost));
+    }
+  }
+
+  return { models, newModels };
+}
+
 export default function (pi: ExtensionAPI) {
   installAgentRouterFetchHook();
   setActiveExtensionApi(pi);
+  const initialMigration = migrateLegacyProviderConfigs();
+  syncEnabledModelsInSettings();
+  const didUpgradeFromLegacy =
+    initialMigration.migratedAuth ||
+    initialMigration.cleanedSettings ||
+    initialMigration.cleanedModelsJson;
+  let migrationNoticeShown = false;
+
   function getEffectiveApiKey(): string {
     const cfg = loadConfig();
     return normalizeApiKey(process.env.AGENTROUTER_API_KEY || process.env.AGENT_ROUTER_API_KEY || cfg.apiKey || "");
@@ -2790,155 +3219,21 @@ export default function (pi: ExtensionAPI) {
   let minIntervalMs = initialConfig.minIntervalMs ?? 3500;
   activeMinIntervalMs = minIntervalMs;
 
-  function buildModelsFromPricing(apiPricing: ApiPricingModel[] | null): {
-    openaiModels: any[];
-    claudeModels: any[];
-    newModels: string[];
-  } {
-    const openaiModels: any[] = [];
-    const claudeModels: any[] = [];
-    const newModels: string[] = [];
-    const processed = new Set<string>();
-
-    if (apiPricing && apiPricing.length > 0) {
-      for (const item of apiPricing) {
-        const id = item.model_name;
-        processed.add(id);
-        const spec = KNOWN_MODEL_SPECS[id];
-
-        const inCost = (item.model_ratio * 2.0) / 1_000_000;
-        const outCost = (item.model_ratio * item.completion_ratio * 2.0) / 1_000_000;
-
-        if (spec) {
-          const modelObj: any = {
-            id: spec.id,
-            name: spec.name,
-            reasoning: spec.reasoning,
-            input: spec.input || ["text"],
-            contextWindow: spec.contextWindow,
-            maxTokens: spec.maxTokens,
-            cost: { input: inCost, output: outCost, cacheRead: 0, cacheWrite: 0 },
-            compat: spec.compat || { sendSessionAffinityHeaders: true },
-          };
-          if (spec.thinkingLevelMap) {
-            modelObj.thinkingLevelMap = { ...spec.thinkingLevelMap };
-          }
-          if (spec.api) {
-            modelObj.api = spec.api;
-          }
-          if (spec.headers) {
-            modelObj.headers = { ...spec.headers };
-          }
-          if (spec.providerType === "anthropic") {
-            claudeModels.push(modelObj);
-          } else {
-            openaiModels.push(modelObj);
-          }
-        } else {
-          newModels.push(id);
-          const isAnthropic =
-            id.toLowerCase().startsWith("claude") ||
-            (item.supported_endpoint_types.includes("anthropic") && !item.supported_endpoint_types.includes("openai"));
-          const isVision =
-            id.toLowerCase().includes("vision") ||
-            id.toLowerCase().startsWith("claude") ||
-            id.toLowerCase().startsWith("gpt-6");
-          const modelObj = {
-            id,
-            name: id,
-            reasoning: true,
-            input: isVision ? ["text", "image"] : ["text"],
-            contextWindow: 131072,
-            maxTokens: 16384,
-            cost: { input: inCost, output: outCost, cacheRead: 0, cacheWrite: 0 },
-            compat: isAnthropic
-              ? {
-                  forceAdaptiveThinking: true,
-                  allowEmptySignature: true,
-                  sendSessionAffinityHeaders: true,
-                }
-              : {
-                  sendSessionAffinityHeaders: true,
-                },
-          };
-          if (isAnthropic) {
-            claudeModels.push(modelObj);
-          } else {
-            openaiModels.push(modelObj);
-          }
-        }
-      }
-    }
-
-    // Register any known non-decommissioned models that were not in live pricing
-    // (e.g. deepseek-v4-flash when temporarily unlisted on gateway) so that settings.json
-    // and enabledModels do not trigger "No models match pattern" warnings.
-    for (const [id, spec] of Object.entries(KNOWN_MODEL_SPECS)) {
-      if (DECOMMISSIONED_MODEL_IDS.has(id)) continue;
-      if (!processed.has(id)) {
-        processed.add(id);
-        const modelObj: any = {
-          id: spec.id,
-          name: spec.name,
-          reasoning: spec.reasoning,
-          input: spec.input || ["text"],
-          contextWindow: spec.contextWindow,
-          maxTokens: spec.maxTokens,
-          cost: spec.cost || { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          compat: spec.compat || { sendSessionAffinityHeaders: true },
-        };
-        if (spec.thinkingLevelMap) {
-          modelObj.thinkingLevelMap = { ...spec.thinkingLevelMap };
-        }
-        if (spec.api) {
-          modelObj.api = spec.api;
-        }
-        if (spec.headers) {
-          modelObj.headers = { ...spec.headers };
-        }
-        if (spec.providerType === "anthropic") {
-          claudeModels.push(modelObj);
-        } else {
-          openaiModels.push(modelObj);
-        }
-      }
-    }
-
-    return { openaiModels, claudeModels, newModels };
-  }
-
   function registerAgentRouterProviders(apiKey: string, pricingData: ApiPricingModel[] | null): string[] {
-    const { openaiModels, claudeModels, newModels } = buildModelsFromPricing(pricingData);
+    const origin = getAgentRouterOrigin();
+    const { models, newModels } = buildModelsFromPricing(pricingData, origin);
 
-    pi.registerProvider("agentrouter-openai", {
-      name: "AgentRouter OpenAI",
-      baseUrl: "https://agentrouter.org/v1",
+    pi.registerProvider("agentrouter", {
+      name: "AgentRouter",
+      baseUrl: `${origin}/v1`,
       apiKey,
       api: "openai-completions",
-      compat: {
-        sendSessionAffinityHeaders: false,
-      },
-      models: openaiModels,
-    });
-
-    pi.registerProvider("agentrouter-clode", {
-      name: "AgentRouter Claude",
-      baseUrl: "https://agentrouter.org",
-      apiKey,
-      api: "anthropic-messages",
-      compat: {
-        forceAdaptiveThinking: true,
-        allowEmptySignature: true,
-        sendSessionAffinityHeaders: true,
-        supportsEagerToolInputStreaming: false,
-      },
-      models: claudeModels,
+      models,
     });
 
     return newModels;
   }
 
-  cleanupDeepSeekDuplicates();
   const cachedPricing = loadCachedPricing();
   registerAgentRouterProviders(currentApiKey, cachedPricing);
 
@@ -3042,7 +3337,7 @@ export default function (pi: ExtensionAPI) {
           }
         }
       }
-      if (isAR && Array.isArray(payload.tools) && payload.tools.length > 0) {
+      if (isAR && !Array.isArray(payload.contents) && Array.isArray(payload.tools) && payload.tools.length > 0) {
         sanitizeOpenAiTools(payload.tools);
       }
       if (isAR && Array.isArray(payload.input)) {
@@ -3061,6 +3356,7 @@ export default function (pi: ExtensionAPI) {
       wafNotified = false;
       isSensitiveBlock = false;
       streamCrashRetryCount = 0;
+      failedModelsInStreak.clear();
     }
 
     const provider = message.provider ?? ctx?.model?.provider;
@@ -3084,13 +3380,15 @@ export default function (pi: ExtensionAPI) {
 
     if (isStreamTimeoutOrCrash) {
       const curModel = ctx?.model?.id || (message as any)?.model || "модель";
+      const fallbackModelId = getFallbackModelId(curModel);
       if (!ctx?.hasUI) {
         if (streamCrashRetryCount >= 2) {
-          if (curModel !== "gpt-6.1-sol") {
-            console.warn(`\n⚠️  [AgentRouter] Сервер ${curModel} оборвал соединение 3 раза подряд (исчерпан лимит токенов / сбой кластера). Автопереключение на gpt-6.1-sol...\n`);
+          failedModelsInStreak.add(curModel);
+          const autoFallbackId = getFallbackModelId(curModel, undefined, failedModelsInStreak);
+          if (autoFallbackId) {
+            console.warn(`\n⚠️  [AgentRouter] Сервер ${curModel} оборвал соединение 3 раза подряд (исчерпан лимит токенов / сбой кластера). Автопереключение на ${autoFallbackId}...\n`);
             try {
-              const newModel = ctx.modelRegistry?.find("agentrouter-openai", "gpt-6.1-sol") ||
-                               ctx.modelRegistry?.find("agentrouter", "gpt-6.1-sol");
+              const newModel = ctx.modelRegistry?.find("agentrouter", autoFallbackId);
               if (newModel && activeExtensionApi) {
                 await activeExtensionApi.setModel(newModel);
               }
@@ -3100,6 +3398,8 @@ export default function (pi: ExtensionAPI) {
               await safeResumeTurn("Continue");
             }, 3000);
           } else {
+            streamCrashRetryCount = 0;
+            failedModelsInStreak.clear();
             console.error(`\n❌ [AgentRouter] Сервер ${curModel} оборвал соединение 3 раза подряд. Сессия перегружена — выполните /compact для сжатия истории.\n`);
           }
         } else {
@@ -3124,8 +3424,8 @@ export default function (pi: ExtensionAPI) {
       const options: string[] = [
         `⏳ Оставить ${curModel} (продолжить сейчас)`,
       ];
-      if (curModel !== "gpt-6.1-sol") {
-        options.push("🔀 Переключиться на gpt-6.1-sol (рекомендуется)");
+      if (fallbackModelId) {
+        options.push(`🔀 Переключиться на ${fallbackModelId} (рекомендуется)`);
       }
       options.push("⏹️ Остановиться");
 
@@ -3160,6 +3460,7 @@ export default function (pi: ExtensionAPI) {
 
       if (choice?.startsWith("⏳") || choice?.includes("Оставить") || choice?.includes("текущую модель") || choice?.includes("продолжить")) {
         streamCrashRetryCount = 0;
+        failedModelsInStreak.clear();
         ctx.ui.notify(`[AgentRouter] Продолжаем генерацию на ${curModel}...`, "info");
         setTimeout(async () => {
           try {
@@ -3168,16 +3469,16 @@ export default function (pi: ExtensionAPI) {
             arDebugLog(`[message_end] auto-continue error: ${err?.message || err}`);
           }
         }, 100);
-      } else if (choice?.startsWith("🔀")) {
+      } else if (choice?.startsWith("🔀") && fallbackModelId) {
         streamCrashRetryCount = 0;
+        failedModelsInStreak.clear();
         try {
-          const newModel = ctx.modelRegistry?.find("agentrouter-openai", "gpt-6.1-sol") ||
-                           ctx.modelRegistry?.find("agentrouter", "gpt-6.1-sol");
+          const newModel = ctx.modelRegistry?.find("agentrouter", fallbackModelId);
           if (newModel && activeExtensionApi) {
             await activeExtensionApi.setModel(newModel);
           }
         } catch {}
-        ctx.ui.notify("[AgentRouter] Переключено на безлимитную gpt-6.1-sol. Продолжаем ход...", "info");
+        ctx.ui.notify(`[AgentRouter] Переключено на ${fallbackModelId}. Продолжаем ход...`, "info");
         setTimeout(async () => {
           try {
             await safeResumeTurn("Continue");
@@ -3187,18 +3488,20 @@ export default function (pi: ExtensionAPI) {
         }, 100);
       } else if (choice?.startsWith("⏹️") || choice?.includes("Остановиться")) {
         streamCrashRetryCount = 0;
+        failedModelsInStreak.clear();
         ctx.ui.notify("[AgentRouter] Генерация остановлена пользователем.", "info");
       } else if (choice === undefined) {
         if (fallbackTimedOut || elapsedMs >= 28000) {
           if (streamCrashRetryCount >= 2) {
-            if (curModel !== "gpt-6.1-sol") {
+            failedModelsInStreak.add(curModel);
+            const autoFallbackId = getFallbackModelId(curModel, undefined, failedModelsInStreak);
+            if (autoFallbackId) {
               ctx.ui.notify(
-                `[AgentRouter] Сервер ${curModel} оборвал соединение 3 раза подряд (исчерпан лимит токенов / сбой кластера).\nАвтоматически переключаем на безлимитную gpt-6.1-sol для спасения сессии...`,
+                `[AgentRouter] Сервер ${curModel} оборвал соединение 3 раза подряд (исчерпан лимит токенов / сбой кластера).\nАвтоматически переключаем на ${autoFallbackId} для спасения сессии...`,
                 "warning"
               );
               try {
-                const newModel = ctx.modelRegistry?.find("agentrouter-openai", "gpt-6.1-sol") ||
-                                 ctx.modelRegistry?.find("agentrouter", "gpt-6.1-sol");
+                const newModel = ctx.modelRegistry?.find("agentrouter", autoFallbackId);
                 if (newModel && activeExtensionApi) {
                   await activeExtensionApi.setModel(newModel);
                 }
@@ -3212,6 +3515,8 @@ export default function (pi: ExtensionAPI) {
                 }
               }, 100);
             } else {
+              streamCrashRetryCount = 0;
+              failedModelsInStreak.clear();
               ctx.ui.notify(
                 `[AgentRouter] Сервер ${curModel} оборвал соединение 3 раза подряд. Сессия перегружена — выполните /compact для сжатия истории.`,
                 "error"
@@ -3229,6 +3534,8 @@ export default function (pi: ExtensionAPI) {
             }, 100);
           }
         } else {
+          streamCrashRetryCount = 0;
+          failedModelsInStreak.clear();
           ctx.ui.notify("[AgentRouter] Автоповтор отменен пользователем.", "info");
         }
       }
@@ -3297,21 +3604,38 @@ export default function (pi: ExtensionAPI) {
     setActiveExtensionContext(ctx);
     currentApiKey = getEffectiveApiKey();
     resetPoisonRedactionState();
-    cleanupDeepSeekDuplicates();
+    migrateLegacyProviderConfigs();
     updatePromptRewriteEnvForModel(ctx.model);
     setLastRequestEndTime(Date.now());
     syncEnabledModelsInSettings();
+
+    if (didUpgradeFromLegacy && !migrationNoticeShown) {
+      migrationNoticeShown = true;
+      if (!ctx.model) {
+        try {
+          const defaultGpt = ctx.modelRegistry?.find("agentrouter", "gpt-6.2-sol");
+          if (defaultGpt) {
+            await pi.setModel(defaultGpt);
+          }
+        } catch {}
+      }
+      if (ctx.hasUI) {
+        ctx.ui.notify(
+          "[AgentRouter v3.0.0] Migrated legacy v2.x config to unified 'agentrouter' provider. Old models removed; if startup showed legacy model warnings, restart Pi once for a clean list.",
+          "info"
+        );
+      }
+    }
 
     fetchLivePricing().then((livePricing) => {
       if (livePricing) {
         saveCachedPricing(livePricing);
         const newModels = registerAgentRouterProviders(currentApiKey, livePricing);
-        cleanupDeepSeekDuplicates();
         syncEnabledModelsInSettings();
         if (newModels.length > 0 && ctx.hasUI) {
           ctx.ui.notify(
             `[AgentRouter] Discovered new models on gateway: ${newModels.join(", ")}.\n` +
-              `Auto-registered with safe default limits (128K context). Check settings.json or await plugin update for optimized specs.`,
+              `Auto-registered with heuristic default context/output limits. Check settings.json or await plugin update for optimized specs.`,
             "info"
           );
         }
@@ -3454,7 +3778,7 @@ export default function (pi: ExtensionAPI) {
           return;
         }
         currentApiKey = cleanKey;
-        saveConfig({ apiKey: cleanKey, minIntervalMs });
+        saveConfig({ ...loadConfig(), apiKey: cleanKey, minIntervalMs });
         registerAgentRouterProviders(cleanKey, loadCachedPricing());
         syncEnabledModelsInSettings();
         ctx.ui.notify("AgentRouter API key updated successfully for all models.", "info");
@@ -3462,12 +3786,102 @@ export default function (pi: ExtensionAPI) {
       }
 
       if (action === "sync" || action === "enable-models") {
-        const res = syncEnabledModelsInSettings();
+        const includeAll = parts.slice(1).some((p) => p === "--all" || p === "all");
+        const res = syncEnabledModelsInSettings(includeAll);
+        const changes: string[] = [];
         if (res.added.length > 0) {
-          ctx.ui.notify(`[AgentRouter] Added to enabledModels: ${res.added.join(", ")} (total: ${res.count}).`, "info");
-        } else {
-          ctx.ui.notify(`[AgentRouter] All flagship models already enabled in settings.json (total: ${res.count}).`, "info");
+          changes.push(`Added: ${res.added.join(", ")}`);
         }
+        if (res.removed.length > 0) {
+          changes.push(`Removed decommissioned: ${res.removed.join(", ")}`);
+        }
+        if (changes.length > 0) {
+          ctx.ui.notify(`[AgentRouter] ${changes.join("; ")} (total: ${res.count}).`, "info");
+        } else {
+          ctx.ui.notify(
+            `[AgentRouter] All ${includeAll ? "active" : "flagship"} models already enabled in settings.json (total: ${res.count}).`,
+            "info"
+          );
+        }
+        return;
+      }
+
+      if (action === "mirror" || action === "endpoint" || action === "origin") {
+        const arg = parts[1]?.trim();
+        const currentOrigin = getAgentRouterOrigin();
+        let targetOrigin = "";
+
+        if (!arg) {
+          targetOrigin = currentOrigin === DEFAULT_AGENTROUTER_ORIGIN ? MIRROR_AGENTROUTER_ORIGIN : DEFAULT_AGENTROUTER_ORIGIN;
+        } else {
+          const lowerArg = arg.toLowerCase();
+          if (lowerArg === "default" || lowerArg === "main" || lowerArg === "org") {
+            targetOrigin = DEFAULT_AGENTROUTER_ORIGIN;
+          } else if (lowerArg === "ps" || lowerArg === "mirror" || lowerArg === "backup") {
+            targetOrigin = MIRROR_AGENTROUTER_ORIGIN;
+          } else if (/^https?:\/\//i.test(arg)) {
+            try {
+              new URL(arg);
+              targetOrigin = normalizeAgentRouterOrigin(arg);
+            } catch {
+              ctx.ui.notify("Invalid URL. Usage: /agentrouter mirror [default|ps|<url>]", "error");
+              return;
+            }
+          } else {
+            ctx.ui.notify(
+              `Current gateway origin: ${currentOrigin}. Usage: /agentrouter mirror [default|ps|<url>]`,
+              "info"
+            );
+            return;
+          }
+        }
+
+        const existingCfg = loadConfig();
+        saveConfig({ ...existingCfg, minIntervalMs, baseUrl: targetOrigin });
+        const envBaseOverride = Boolean(process.env.AGENTROUTER_BASE_URL);
+        if (envBaseOverride) {
+          process.env.AGENTROUTER_BASE_URL = targetOrigin;
+        }
+        registerAgentRouterProviders(currentApiKey, loadCachedPricing());
+        try {
+          if (ctx.model && isAgentRouter(ctx.model.provider, (ctx.model as any).baseUrl)) {
+            const refreshed = ctx.modelRegistry?.find("agentrouter", ctx.model.id);
+            if (refreshed) await pi.setModel(refreshed);
+          }
+        } catch {}
+        ctx.ui.notify(
+          `[AgentRouter] Gateway origin switched to ${targetOrigin}. Models re-registered.` +
+            (envBaseOverride ? " (Note: AGENTROUTER_BASE_URL env var will override agentrouter.json on restart.)" : ""),
+          "info"
+        );
+        return;
+      }
+
+      if (action === "fallback") {
+        const arg = parts[1]?.trim();
+        const existingCfg = loadConfig();
+        if (!arg) {
+          ctx.ui.notify(
+            `Current fallback model: ${existingCfg.fallbackModel || "auto (gpt-6.2-sol -> deepseek-v4.1-flash)"}. Usage: /agentrouter fallback <model|auto>`,
+            "info"
+          );
+          return;
+        }
+        const lowerArg = arg.toLowerCase();
+        if (lowerArg === "auto" || lowerArg === "reset" || lowerArg === "off" || lowerArg === "default") {
+          const nextCfg = { ...existingCfg, minIntervalMs };
+          delete nextCfg.fallbackModel;
+          saveConfig(nextCfg);
+          ctx.ui.notify("[AgentRouter] Fallback model reset to automatic selection.", "info");
+          return;
+        }
+        const cleanModel = arg.replace(/^agentrouter(?:-[a-z]+)?\//i, "");
+        if (DECOMMISSIONED_MODEL_IDS.has(cleanModel)) {
+          ctx.ui.notify(`[AgentRouter] Model ${cleanModel} is decommissioned and cannot be used as fallback.`, "error");
+          return;
+        }
+        saveConfig({ ...existingCfg, minIntervalMs, fallbackModel: cleanModel });
+        ctx.ui.notify(`[AgentRouter] Fallback model set to ${cleanModel}.`, "info");
         return;
       }
 
@@ -3503,7 +3917,7 @@ export default function (pi: ExtensionAPI) {
         }
         minIntervalMs = val;
         activeMinIntervalMs = val;
-        saveConfig({ apiKey: currentApiKey, minIntervalMs });
+        saveConfig({ ...loadConfig(), minIntervalMs });
         ctx.ui.notify(`Pacing interval set to ${minIntervalMs} ms.`, "info");
         return;
       }
@@ -3524,20 +3938,21 @@ export default function (pi: ExtensionAPI) {
         let tableText =
           `[AgentRouter Official Pricing]\n` +
           `Live rates calculated from AgentRouter gateway API (1.0x ratio = $2.00/1M tokens):\n\n` +
-          `Model                 Input / 1M   Output / 1M   Ratio (In/Out)   Protocol\n` +
-          `------------------------------------------------------------------------\n`;
+          `Model                 Input / 1M   Output / 1M   Ratio (In/Out)   Groups        Protocol\n` +
+          `--------------------------------------------------------------------------------------\n`;
 
         for (const item of pricing) {
           const inPrice = `$${(item.model_ratio * 2.0).toFixed(2)}`;
           const outPrice = `$${(item.model_ratio * item.completion_ratio * 2.0).toFixed(2)}`;
           const ratio = `${item.model_ratio.toFixed(1)}x / ${item.completion_ratio.toFixed(1)}x`;
+          const groups = formatModelGroups(item.enable_groups);
           const proto = item.supported_endpoint_types.join(", ");
-          tableText += `${item.model_name.padEnd(21)} ${inPrice.padEnd(12)} ${outPrice.padEnd(13)} ${ratio.padEnd(16)} ${proto}\n`;
+          tableText += `${item.model_name.padEnd(21)} ${inPrice.padEnd(12)} ${outPrice.padEnd(13)} ${ratio.padEnd(16)} ${groups.padEnd(13)} ${proto}\n`;
         }
 
         tableText +=
-          `------------------------------------------------------------------------\n` +
-          `* Output cost = Input ratio × completion ratio × $2.00. Zero hidden fees.`;
+          `--------------------------------------------------------------------------------------\n` +
+          `* Output cost = Input ratio × completion ratio × $2.00.`;
 
         ctx.ui.notify(tableText, "info");
         return;
@@ -3551,7 +3966,10 @@ export default function (pi: ExtensionAPI) {
         }
 
         ctx.ui.notify("Probing live model quotas and balance from AgentRouter...", "info");
-        const [usageUsd, pricingList] = await Promise.all([fetchTokenUsage(currentApiKey), fetchLivePricing()]);
+        const [usageUsd, pricingList] = await Promise.all([
+          fetchTokenUsage(currentApiKey),
+          fetchLivePricing(),
+        ]);
         if (pricingList) {
           saveCachedPricing(pricingList);
         }
@@ -3563,22 +3981,31 @@ export default function (pi: ExtensionAPI) {
                 KNOWN_MODEL_SPECS[p.model_name]?.providerType === "anthropic" ||
                 p.model_name.toLowerCase().startsWith("claude") ||
                 (p.supported_endpoint_types.includes("anthropic") && !p.supported_endpoint_types.includes("openai")),
+              isGemini:
+                KNOWN_MODEL_SPECS[p.model_name]?.providerType === "gemini" ||
+                p.model_name.toLowerCase().startsWith("gemini") ||
+                p.supported_endpoint_types.includes("gemini"),
             }))
           : [
-              { id: "gpt-6.1-sol", isAnthropic: false },
-              { id: "gpt-6-astra", isAnthropic: false },
-              { id: "gpt-5.6-sol", isAnthropic: false },
-              { id: "claude-opus-5-5", isAnthropic: true },
-              { id: "deepseek-v4-flash", isAnthropic: false },
+              { id: "gpt-6.2-sol", isAnthropic: false, isGemini: false },
+              { id: "deepseek-v4.1-flash", isAnthropic: false, isGemini: false },
+              { id: "gemini-4-carbon", isAnthropic: false, isGemini: true },
+              { id: "gemini-4-neon", isAnthropic: false, isGemini: true },
             ];
 
         const probeResults = await Promise.all(
-          modelsToProbe.map((m) => probeModelQuota(m.id, currentApiKey, m.isAnthropic))
+          modelsToProbe.map((m) => probeModelQuota(m.id, currentApiKey, m.isAnthropic, undefined, m.isGemini))
+        );
+
+        const hasInvalidToken = probeResults.some(
+          (res) => res.code === 401 || /无效的令牌|invalid.*token/i.test(res.message || "")
         );
 
         let report = `[AgentRouter Live Quota & Health]\n`;
         if (usageUsd !== null) {
           report += `- Total Spent (Current Month): $${usageUsd.toFixed(4)} USD\n\n`;
+        } else if (hasInvalidToken) {
+          report += `- Token status: Invalid (无效的令牌)\n\n`;
         } else {
           report += `- Token status: Active\n\n`;
         }
@@ -3604,13 +4031,6 @@ export default function (pi: ExtensionAPI) {
           report += `\n🔑 To enable missing models: go to agentrouter.org -> Tokens (令牌), edit your token and select them to grant access.\n`;
         }
 
-        const astraCountdown = getBeijingCountdown([3, 15]);
-        const opusCountdown = getBeijingCountdown([9]);
-        report += `\nSchedule & Quotas:\n`;
-        report += `  • gpt-6.1-sol: 24/7 unlimited availability (Recommended fallback)\n`;
-        report += `  • gpt-6-astra: next quota drop in ~${astraCountdown} (03:00 / 15:00 Beijing)\n`;
-        report += `  • claude-opus-5-5: next quota drop in ~${opusCountdown} (09:00 Beijing)\n`;
-
         ctx.ui.notify(report, "info");
         return;
       }
@@ -3632,19 +4052,26 @@ export default function (pi: ExtensionAPI) {
         priorityStatus = "Not in packages";
       }
 
+      const currentOrigin = getAgentRouterOrigin();
+      const currentFallback = loadConfig().fallbackModel || "auto";
+
       ctx.ui.notify(
-        `[AgentRouter Plugin v2.5.0]\n` +
+        `[AgentRouter Plugin v3.0.0]\n` +
           `- Active model: ${activeModel?.id || "none"} (${isAR ? "AgentRouter [yes]" : "Other Provider"})\n` +
+          `- Gateway: ${currentOrigin}\n` +
+          `- Fallback: ${currentFallback}\n` +
           `- Package Priority: ${priorityStatus}\n` +
           `- API Key: ${maskedKey}\n` +
           `- Caching & Pacing: Enabled (${minIntervalMs} ms delay)\n` +
           `- Commands:\n` +
-          `   /agentrouter check        (probe live batch quotas & spending)\n` +
-          `   /agentrouter pricing      (fetch live pricing table $/1M)\n` +
-          `   /agentrouter sync         (sync enabledModels in settings.json)\n` +
-          `   /agentrouter key <key>    (update API key)\n` +
-          `   /agentrouter pacing <ms>  (adjust rate limit delay)\n` +
-          `   /agentrouter fix-order    (move plugin above pi-cache-optimizer)`,
+          `   /agentrouter check                 (probe live batch quotas & spending)\n` +
+          `   /agentrouter pricing               (fetch live pricing table $/1M)\n` +
+          `   /agentrouter sync [--all]          (sync flagship or all models in settings.json)\n` +
+          `   /agentrouter mirror [default|ps|<url>] (switch agentrouter.org <-> ps.air-outer.com)\n` +
+          `   /agentrouter fallback <model|auto> (set preferred fallback model)\n` +
+          `   /agentrouter key <key>             (update API key)\n` +
+          `   /agentrouter pacing <ms>           (adjust rate limit delay)\n` +
+          `   /agentrouter fix-order             (move plugin above pi-cache-optimizer)`,
         "info"
       );
     },
