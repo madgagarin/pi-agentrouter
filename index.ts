@@ -60,7 +60,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
     contextWindow: 1050000,
     maxTokens: 128000,
     reasoning: true,
-    compat: { sendSessionAffinityHeaders: false },
+    compat: { sendSessionAffinityHeaders: false, supportsStrictMode: true },
     cost: { input: 12.0, output: 60.0, cacheRead: 0, cacheWrite: 0 },
   },
   "deepseek-v4.1-flash": {
@@ -107,7 +107,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
     contextWindow: 1048576,
     maxTokens: 131072,
     reasoning: true,
-    compat: { sendSessionAffinityHeaders: false },
+    compat: { sendSessionAffinityHeaders: false, supportsStrictMode: true },
     cost: { input: 8.0, output: 40.0, cacheRead: 0, cacheWrite: 0 },
   },
   "gpt-6.1-sol": {
@@ -119,7 +119,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
     contextWindow: 1050000,
     maxTokens: 128000,
     reasoning: true,
-    compat: { sendSessionAffinityHeaders: false },
+    compat: { sendSessionAffinityHeaders: false, supportsStrictMode: true },
     cost: { input: 3.0, output: 15.0, cacheRead: 0, cacheWrite: 0 },
   },
   "gpt-5.6-sol": {
@@ -131,7 +131,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
     contextWindow: 1048576,
     maxTokens: 131072,
     reasoning: true,
-    compat: { sendSessionAffinityHeaders: false },
+    compat: { sendSessionAffinityHeaders: false, supportsStrictMode: true },
     cost: { input: 8.0, output: 40.0, cacheRead: 0, cacheWrite: 0 },
   },
   "deepseek-v4-flash": {
@@ -940,13 +940,19 @@ export function cleanJsonSchemaObject(schema: any): void {
   }
 }
 
-export function sanitizeOpenAiTools(tools: any[]): void {
+export function sanitizeOpenAiTools(tools: any[], isResponsesApi: boolean = false): void {
   if (!Array.isArray(tools)) return;
   for (const tool of tools) {
     if (!tool || typeof tool !== "object") continue;
     const fn = tool.function || tool;
     if (fn.parameters && typeof fn.parameters === "object") {
       cleanJsonSchemaObject(fn.parameters);
+    }
+    // OpenAI Responses API defaults `strict` to true when omitted (see earendil-works/pi#12286),
+    // forcing models to populate every optional parameter (e.g. `""`) when `pi-ai` leaves `strict` unset
+    // for custom models without `compat.supportsStrictMode: true`.
+    if (isResponsesApi && tool.type === "function" && tool.strict === undefined) {
+      tool.strict = false;
     }
   }
 }
@@ -997,6 +1003,15 @@ export function sanitizeResponsesInput(input: any[]): void {
           }
         }
       }
+    }
+
+    // 5. Ensure incremental/deferred Responses API tools also declare explicit `strict: false` when unset
+    if (
+      (item.type === "additional_tools" || item.type === "tool_search_output") &&
+      Array.isArray(item.tools) &&
+      item.tools.length > 0
+    ) {
+      sanitizeOpenAiTools(item.tools, true);
     }
   }
 }
@@ -2528,7 +2543,7 @@ export function installAgentRouterFetchHook(): void {
               arDebugLog(`[FetchHook] Chat turn intercepted: model=${loggedModel} origLen=${origLen} newLen=${init.body.length}`);
             } else {
               if (Array.isArray(body.tools) && body.tools.length > 0) {
-                sanitizeOpenAiTools(body.tools);
+                sanitizeOpenAiTools(body.tools, true);
               }
               if (Array.isArray(body.input)) {
                 sanitizeResponsesInput(body.input);
@@ -3095,8 +3110,12 @@ export function buildModelsFromPricing(
       maxTokens: spec.maxTokens,
       cost: { input: inCost, output: outCost, cacheRead: 0, cacheWrite: 0 },
     };
+    const isResponses = api === "openai-responses";
     if (spec.compat) {
-      modelObj.compat = spec.compat;
+      modelObj.compat =
+        isResponses && spec.compat.supportsStrictMode === undefined
+          ? { ...spec.compat, supportsStrictMode: true }
+          : { ...spec.compat };
     } else if (!isGemini) {
       modelObj.compat = isAnthropic
         ? {
@@ -3105,6 +3124,8 @@ export function buildModelsFromPricing(
             sendSessionAffinityHeaders: true,
             supportsEagerToolInputStreaming: false,
           }
+        : isResponses
+        ? { sendSessionAffinityHeaders: false, supportsStrictMode: true }
         : { sendSessionAffinityHeaders: false };
     }
     if (spec.thinkingLevelMap) {
@@ -3176,7 +3197,9 @@ export function buildModelsFromPricing(
             sendSessionAffinityHeaders: true,
           };
         } else if (!isGemini) {
-          modelObj.compat = { sendSessionAffinityHeaders: false };
+          modelObj.compat = isResponses
+            ? { sendSessionAffinityHeaders: false, supportsStrictMode: true }
+            : { sendSessionAffinityHeaders: false };
         }
         models.push(modelObj);
       }
@@ -3337,8 +3360,9 @@ export default function (pi: ExtensionAPI) {
           }
         }
       }
+      const isResponsesPayload = Array.isArray(payload.input) && !Array.isArray(payload.messages);
       if (isAR && !Array.isArray(payload.contents) && Array.isArray(payload.tools) && payload.tools.length > 0) {
-        sanitizeOpenAiTools(payload.tools);
+        sanitizeOpenAiTools(payload.tools, isResponsesPayload);
       }
       if (isAR && Array.isArray(payload.input)) {
         sanitizeResponsesInput(payload.input);
