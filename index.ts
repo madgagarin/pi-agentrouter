@@ -61,7 +61,19 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
     maxTokens: 128000,
     reasoning: true,
     compat: { sendSessionAffinityHeaders: false, supportsStrictMode: true },
-    cost: { input: 12.0, output: 60.0, cacheRead: 0, cacheWrite: 0 },
+    cost: { input: 4.0, output: 20.0, cacheRead: 0, cacheWrite: 0 },
+  },
+  "gpt-6.2-astra": {
+    id: "gpt-6.2-astra",
+    name: "gpt-6.2-astra",
+    providerType: "openai",
+    api: "openai-responses",
+    input: ["text", "image"],
+    contextWindow: 1050000,
+    maxTokens: 128000,
+    reasoning: true,
+    compat: { sendSessionAffinityHeaders: false, supportsStrictMode: true },
+    cost: { input: 8.0, output: 40.0, cacheRead: 0, cacheWrite: 0 },
   },
   "deepseek-v4.1-flash": {
     id: "deepseek-v4.1-flash",
@@ -415,10 +427,11 @@ export const LEGACY_PROVIDER_NAMES = ["agentrouter-openai", "agentrouter-clode",
 
 export const FLAGSHIP_MODELS: string[] = [
   "agentrouter/gpt-6.2-sol",
-  "agentrouter/deepseek-v4.1-flash",
+  "agentrouter/gpt-6.2-astra",
 ];
 
 export const DECOMMISSIONED_MODEL_IDS = new Set<string>([
+  "deepseek-v4.1-flash",
   "gpt-6.1-sol",
   "gpt-6-astra",
   "gpt-5.6-sol",
@@ -496,7 +509,10 @@ export function syncEnabledModelsInSettings(includeAll: boolean = false): {
           const cached = loadCachedPricing();
           const ids =
             cached && cached.length > 0
-              ? cached.map((p) => p.model_name).filter((id) => !DECOMMISSIONED_MODEL_IDS.has(id))
+              ? cached
+                  .filter((p) => isPublicAgentRouterGroups(p.enable_groups))
+                  .map((p) => p.model_name)
+                  .filter((id) => !DECOMMISSIONED_MODEL_IDS.has(id))
               : Object.keys(KNOWN_MODEL_SPECS).filter((id) => !DECOMMISSIONED_MODEL_IDS.has(id));
           return ids.map((id) => `agentrouter/${id}`);
         })()
@@ -1947,7 +1963,7 @@ export function getFallbackModelId(
       return customFallback;
     }
   }
-  for (const d of ["gpt-6.2-sol", "deepseek-v4.1-flash"]) {
+  for (const d of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
     if (!preferred.includes(d)) preferred.push(d);
   }
 
@@ -1970,7 +1986,7 @@ export function getFallbackModelId(
     if (candidates.length === 0) {
       for (const m of list) {
         const id = m.model_name;
-        if (candidates.includes(id) || DECOMMISSIONED_MODEL_IDS.has(id)) continue;
+        if (candidates.includes(id) || DECOMMISSIONED_MODEL_IDS.has(id) || !isPublicAgentRouterGroups(m.enable_groups)) continue;
         const isAnthropicOnly =
           id.toLowerCase().startsWith("claude") ||
           (m.supported_endpoint_types?.includes("anthropic") && !m.supported_endpoint_types?.includes("openai"));
@@ -1989,11 +2005,31 @@ export function getFallbackModelId(
   return null;
 }
 
+export function isPublicAgentRouterGroups(groups?: string[]): boolean {
+  if (!Array.isArray(groups) || groups.length === 0) return true;
+  return (
+    groups.includes("default") ||
+    groups.includes("core") ||
+    groups.includes("svip") ||
+    groups.includes("probation")
+  );
+}
+
 export function formatModelGroups(groups?: string[]): string {
   if (!Array.isArray(groups) || groups.length === 0) return "default";
   if (groups.includes("default")) return "default+";
-  const filtered = groups.filter((g) => g !== "test");
-  return (filtered.length > 0 ? filtered : groups).join(", ");
+  const order = ["core", "svip"];
+  const filtered = groups.filter((g) => g !== "test" && g !== "core1" && g !== "neon");
+  const list = filtered.length > 0 ? filtered : groups;
+  const sorted = [...list].sort((a, b) => {
+    const ia = order.indexOf(a);
+    const ib = order.indexOf(b);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.localeCompare(b);
+  });
+  return sorted.join(", ");
 }
 
 export interface ModelProbeResult {
@@ -2118,7 +2154,10 @@ export async function probeModelQuota(
     if (res.status === 403) {
       return { model: modelId, status: "FORBIDDEN", code: 403, message: msg };
     }
-    if (res.status === 503 || msg.includes("无可用渠道") || msg.includes("no available channel")) {
+    if (res.status === 503 && (msg.includes("无可用渠道") || msg.toLowerCase().includes("no available channel"))) {
+      return { model: modelId, status: "ERROR", code: 503, message: "No available channel on gateway" };
+    }
+    if (res.status === 503) {
       return { model: modelId, status: "ERROR", code: 503, message: "Channel temporarily paused on gateway (503)" };
     }
     return { model: modelId, status: "ERROR", code: res.status, message: msg };
@@ -2197,6 +2236,29 @@ export function getHeader(headers: unknown, name: string): string | undefined {
 export function isWhitelistedAgentRouterUa(ua: string | null | undefined): boolean {
   if (typeof ua !== "string" || !ua) return false;
   return ua.startsWith("pi (") || ua === "pi-coding-agent" || ua.startsWith("opencode/");
+}
+
+/**
+ * Normalizes User-Agent on a `before_provider_headers` map for AgentRouter.
+ * Uses `delete` instead of `= null` because Pi treats `null` case-insensitively as a header removal.
+ */
+export function applyAgentRouterUserAgentHeader(headers: Record<string, string | null> | undefined): void {
+  if (!headers || typeof headers !== "object") return;
+  const uaKeys = Object.keys(headers).filter((k) => k.toLowerCase() === "user-agent");
+  let targetUa = getPiUserAgent();
+  for (const key of uaKeys) {
+    const val = headers[key];
+    if (typeof val === "string" && isWhitelistedAgentRouterUa(val)) {
+      targetUa = val;
+      break;
+    }
+  }
+  for (const key of uaKeys) {
+    if (key !== "User-Agent") {
+      delete headers[key];
+    }
+  }
+  headers["User-Agent"] = targetUa;
 }
 
 export function setHeader(headers: unknown, name: string, value: string): void {
@@ -2646,10 +2708,16 @@ export function installAgentRouterFetchHook(): void {
             errorStatus === 405 ||
             (errorStatus === 400 && lowerText.includes("blocked") && !isThinking400 && !isWafBlock);
 
+          const isNoAvailableChannel503 =
+            errorStatus === 503 &&
+            (errorText.includes("无可用渠道") ||
+              lowerText.includes("no available channel") ||
+              lowerText.includes("no_available_channel"));
+
           const isServiceUnavailable =
             (errorStatus === 500 && errorText.includes("temporarily unavailable")) ||
             errorStatus === 502 ||
-            errorStatus === 503 ||
+            (errorStatus === 503 && !isNoAvailableChannel503) ||
             errorStatus === 504;
 
           const isToolPairing400 =
@@ -2690,7 +2758,7 @@ export function installAgentRouterFetchHook(): void {
             lowerText.includes("budget pool");
 
           let switchedOnQuota = false;
-          if (isQuota402 && attempt === 0 && activeExtensionContext?.hasUI) {
+          if ((isQuota402 || isNoAvailableChannel503) && attempt === 0 && activeExtensionContext?.hasUI) {
             let currentModelId = "";
             if (init && typeof init.body === "string") {
               try {
@@ -2711,7 +2779,9 @@ export function installAgentRouterFetchHook(): void {
               ];
               let choice: string | undefined;
               try {
-                const dialogTitle = isModelAccess403
+                const dialogTitle = isNoAvailableChannel503
+                  ? `[AgentRouter] У модели ${currentModelId} нет доступных каналов на шлюзе (503 No Available Channel).`
+                  : isModelAccess403
                   ? `[AgentRouter] Модель ${currentModelId} недоступна для этого токена или группы аккаунта (403 Forbidden).`
                   : `[AgentRouter] Исчерпана квота на модель ${currentModelId} (402 Quota Exhausted).`;
                 choice = await activeExtensionContext.ui.select(
@@ -3139,6 +3209,7 @@ export function buildModelsFromPricing(
 
   if (apiPricing && apiPricing.length > 0) {
     for (const item of apiPricing) {
+      if (!isPublicAgentRouterGroups(item.enable_groups)) continue;
       const id = item.model_name;
       processed.add(id);
       const spec = KNOWN_MODEL_SPECS[id];
@@ -3251,6 +3322,7 @@ export default function (pi: ExtensionAPI) {
       baseUrl: `${origin}/v1`,
       apiKey,
       api: "openai-completions",
+      headers: { "User-Agent": getPiUserAgent() },
       models,
     });
 
@@ -3267,6 +3339,14 @@ export default function (pi: ExtensionAPI) {
       delete process.env.PI_CACHE_OPTIMIZER_NO_PROMPT_REWRITE;
     }
   }
+
+  (pi as any).on("before_provider_headers", (event: any, ctx: any) => {
+    const provider = String(event?.model?.provider || ctx?.model?.provider || "");
+    const baseUrl = String(event?.model?.baseUrl || (ctx?.model as any)?.baseUrl || "");
+    if (isAgentRouter(provider, baseUrl)) {
+      applyAgentRouterUserAgentHeader(event?.headers);
+    }
+  });
 
   pi.on("before_provider_request", async (event, ctx) => {
     setActiveExtensionContext(ctx);
@@ -3886,7 +3966,7 @@ export default function (pi: ExtensionAPI) {
         const existingCfg = loadConfig();
         if (!arg) {
           ctx.ui.notify(
-            `Current fallback model: ${existingCfg.fallbackModel || "auto (gpt-6.2-sol -> deepseek-v4.1-flash)"}. Usage: /agentrouter fallback <model|auto>`,
+            `Current fallback model: ${existingCfg.fallbackModel || "auto (gpt-6.2-sol -> gpt-6.2-astra)"}. Usage: /agentrouter fallback <model|auto>`,
             "info"
           );
           return;
@@ -3966,6 +4046,7 @@ export default function (pi: ExtensionAPI) {
           `--------------------------------------------------------------------------------------\n`;
 
         for (const item of pricing) {
+          if (!isPublicAgentRouterGroups(item.enable_groups)) continue;
           const inPrice = `$${(item.model_ratio * 2.0).toFixed(2)}`;
           const outPrice = `$${(item.model_ratio * item.completion_ratio * 2.0).toFixed(2)}`;
           const ratio = `${item.model_ratio.toFixed(1)}x / ${item.completion_ratio.toFixed(1)}x`;
@@ -3999,7 +4080,9 @@ export default function (pi: ExtensionAPI) {
         }
 
         const modelsToProbe = pricingList
-          ? pricingList.map((p) => ({
+          ? pricingList
+              .filter((p) => isPublicAgentRouterGroups(p.enable_groups))
+              .map((p) => ({
               id: p.model_name,
               isAnthropic:
                 KNOWN_MODEL_SPECS[p.model_name]?.providerType === "anthropic" ||
@@ -4012,7 +4095,7 @@ export default function (pi: ExtensionAPI) {
             }))
           : [
               { id: "gpt-6.2-sol", isAnthropic: false, isGemini: false },
-              { id: "deepseek-v4.1-flash", isAnthropic: false, isGemini: false },
+              { id: "gpt-6.2-astra", isAnthropic: false, isGemini: false },
               { id: "gemini-4-carbon", isAnthropic: false, isGemini: true },
               { id: "gemini-4-neon", isAnthropic: false, isGemini: true },
             ];
@@ -4080,7 +4163,7 @@ export default function (pi: ExtensionAPI) {
       const currentFallback = loadConfig().fallbackModel || "auto";
 
       ctx.ui.notify(
-        `[AgentRouter Plugin v3.0.0]\n` +
+        `[AgentRouter Plugin v3.1.0]\n` +
           `- Active model: ${activeModel?.id || "none"} (${isAR ? "AgentRouter [yes]" : "Other Provider"})\n` +
           `- Gateway: ${currentOrigin}\n` +
           `- Fallback: ${currentFallback}\n` +
