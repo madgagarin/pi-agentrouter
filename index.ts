@@ -29,6 +29,7 @@ export interface ModelSpec {
   contextWindow: number;
   maxTokens: number;
   reasoning: boolean;
+  registerOffline?: boolean;
   thinkingLevelMap?: Record<string, string | null>;
   compat?: Record<string, any>;
   cost?: {
@@ -83,6 +84,7 @@ export const KNOWN_MODEL_SPECS: Record<string, ModelSpec> = {
     contextWindow: 1048576,
     maxTokens: 65536,
     reasoning: true,
+    registerOffline: false,
     compat: { sendSessionAffinityHeaders: false },
     cost: { input: 8.0, output: 32.0, cacheRead: 0, cacheWrite: 0 },
   },
@@ -431,7 +433,6 @@ export const FLAGSHIP_MODELS: string[] = [
 ];
 
 export const DECOMMISSIONED_MODEL_IDS = new Set<string>([
-  "deepseek-v4.1-flash",
   "gpt-6.1-sol",
   "gpt-6-astra",
   "gpt-5.6-sol",
@@ -447,7 +448,19 @@ export const DECOMMISSIONED_MODEL_IDS = new Set<string>([
   "gpt-5.5",
 ]);
 
-export function normalizeEnabledModelsList(entries: unknown[]): {
+export function isDecommissionedModel(modelId: string, pricing?: ApiPricingModel[] | null): boolean {
+  if (!DECOMMISSIONED_MODEL_IDS.has(modelId)) return false;
+  const list = pricing !== undefined ? pricing : loadCachedPricing();
+  if (Array.isArray(list) && list.some((m) => m.model_name === modelId && isPublicAgentRouterGroups(m.enable_groups))) {
+    return false;
+  }
+  return true;
+}
+
+export function normalizeEnabledModelsList(
+  entries: unknown[],
+  pricing?: ApiPricingModel[] | null
+): {
   normalized: string[];
   removed: string[];
   modified: boolean;
@@ -456,6 +469,7 @@ export function normalizeEnabledModelsList(entries: unknown[]): {
   const removed: string[] = [];
   const seen = new Set<string>();
   let modified = false;
+  const resolvedPricing = pricing !== undefined ? pricing : loadCachedPricing();
 
   for (const entry of entries) {
     if (typeof entry !== "string") {
@@ -467,7 +481,7 @@ export function normalizeEnabledModelsList(entries: unknown[]): {
       const prov = entry.slice(0, slashIdx);
       const modelId = entry.slice(slashIdx + 1);
       if (prov === "agentrouter" || (LEGACY_PROVIDER_NAMES as readonly string[]).includes(prov)) {
-        if (DECOMMISSIONED_MODEL_IDS.has(modelId)) {
+        if (isDecommissionedModel(modelId, resolvedPricing)) {
           removed.push(entry);
           modified = true;
           continue;
@@ -494,7 +508,7 @@ export function normalizeEnabledModelsList(entries: unknown[]): {
   return { normalized, removed, modified };
 }
 
-export function syncEnabledModelsInSettings(includeAll: boolean = false): {
+export function syncEnabledModelsInSettings(includeAll: boolean = true): {
   added: string[];
   removed: string[];
   count: number;
@@ -503,25 +517,31 @@ export function syncEnabledModelsInSettings(includeAll: boolean = false): {
     if (!fs.existsSync(SETTINGS_FILE)) return { added: [], removed: [], count: 0 };
     const settings = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf-8"));
     let modified = false;
+    const cached = loadCachedPricing();
 
     const targetModels = includeAll
       ? (() => {
-          const cached = loadCachedPricing();
-          const ids =
-            cached && cached.length > 0
-              ? cached
-                  .filter((p) => isPublicAgentRouterGroups(p.enable_groups))
-                  .map((p) => p.model_name)
-                  .filter((id) => !DECOMMISSIONED_MODEL_IDS.has(id))
-              : Object.keys(KNOWN_MODEL_SPECS).filter((id) => !DECOMMISSIONED_MODEL_IDS.has(id));
-          return ids.map((id) => `agentrouter/${id}`);
+          const ids = new Set<string>();
+          if (cached && cached.length > 0) {
+            for (const p of cached) {
+              if (isPublicAgentRouterGroups(p.enable_groups) && !isDecommissionedModel(p.model_name, cached)) {
+                ids.add(p.model_name);
+              }
+            }
+          }
+          for (const [id, spec] of Object.entries(KNOWN_MODEL_SPECS)) {
+            if (!DECOMMISSIONED_MODEL_IDS.has(id) && spec.registerOffline !== false) {
+              ids.add(id);
+            }
+          }
+          return Array.from(ids).map((id) => `agentrouter/${id}`);
         })()
       : FLAGSHIP_MODELS;
 
     const added: string[] = [];
     let removed: string[] = [];
     if (Array.isArray(settings.enabledModels)) {
-      const norm = normalizeEnabledModelsList(settings.enabledModels);
+      const norm = normalizeEnabledModelsList(settings.enabledModels, cached);
       const seen = new Set<string>(norm.normalized);
       const normalized = [...norm.normalized];
       removed = norm.removed;
@@ -546,7 +566,7 @@ export function syncEnabledModelsInSettings(includeAll: boolean = false): {
         settings.defaultProvider = "agentrouter";
         modified = true;
       }
-      if (typeof settings.defaultModel === "string" && DECOMMISSIONED_MODEL_IDS.has(settings.defaultModel)) {
+      if (typeof settings.defaultModel === "string" && isDecommissionedModel(settings.defaultModel, cached)) {
         settings.defaultModel = "gpt-6.2-sol";
         modified = true;
       }
@@ -1764,63 +1784,7 @@ export function migrateLegacyProviderConfigs(): {
     }
   } catch {}
 
-  // 2. Migrate settings.json (defaultProvider, enabledModels, subagents.agentOverrides)
-  try {
-    if (fs.existsSync(SETTINGS_FILE)) {
-      const settings = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf-8"));
-      let modified = false;
-
-      if (Array.isArray(settings.enabledModels)) {
-        const norm = normalizeEnabledModelsList(settings.enabledModels);
-        if (norm.modified) modified = true;
-        settings.enabledModels = norm.normalized;
-      }
-
-      if (settings.subagents && typeof settings.subagents === "object" && settings.subagents.agentOverrides) {
-        for (const override of Object.values(settings.subagents.agentOverrides)) {
-          const ovModel = (override as any)?.model;
-          if (typeof ovModel === "string") {
-            const slashIdx = ovModel.indexOf("/");
-            if (slashIdx !== -1) {
-              const prov = ovModel.slice(0, slashIdx);
-              const modelId = ovModel.slice(slashIdx + 1);
-              if (prov === "agentrouter" || (LEGACY_PROVIDER_NAMES as readonly string[]).includes(prov)) {
-                const targetId = DECOMMISSIONED_MODEL_IDS.has(modelId) ? "gpt-6.2-sol" : modelId;
-                const unified = `agentrouter/${targetId}`;
-                if (unified !== ovModel) {
-                  (override as any).model = unified;
-                  modified = true;
-                }
-              }
-            }
-          }
-        }
-      }
-
-      if (
-        typeof settings.defaultProvider === "string" &&
-        (LEGACY_PROVIDER_NAMES as readonly string[]).includes(settings.defaultProvider)
-      ) {
-        settings.defaultProvider = "agentrouter";
-        modified = true;
-      }
-      if (
-        settings.defaultProvider === "agentrouter" &&
-        typeof settings.defaultModel === "string" &&
-        DECOMMISSIONED_MODEL_IDS.has(settings.defaultModel)
-      ) {
-        settings.defaultModel = "gpt-6.2-sol";
-        modified = true;
-      }
-
-      if (modified) {
-        fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2), "utf-8");
-        cleanedSettings = true;
-      }
-    }
-  } catch {}
-
-  // 3. Clean MODELS_CACHE_FILE (.agentrouter-models-cache.json)
+  // 2. Clean MODELS_CACHE_FILE (.agentrouter-models-cache.json) first so settings migration sees live cache
   try {
     if (fs.existsSync(MODELS_CACHE_FILE)) {
       const cacheData = JSON.parse(fs.readFileSync(MODELS_CACHE_FILE, "utf-8"));
@@ -1848,6 +1812,64 @@ export function migrateLegacyProviderConfigs(): {
           }
           cleanedCache = true;
         }
+      }
+    }
+  } catch {}
+
+  const cachedPricing = loadCachedPricing();
+
+  // 3. Migrate settings.json (defaultProvider, enabledModels, subagents.agentOverrides)
+  try {
+    if (fs.existsSync(SETTINGS_FILE)) {
+      const settings = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf-8"));
+      let modified = false;
+
+      if (Array.isArray(settings.enabledModels)) {
+        const norm = normalizeEnabledModelsList(settings.enabledModels, cachedPricing);
+        if (norm.modified) modified = true;
+        settings.enabledModels = norm.normalized;
+      }
+
+      if (settings.subagents && typeof settings.subagents === "object" && settings.subagents.agentOverrides) {
+        for (const override of Object.values(settings.subagents.agentOverrides)) {
+          const ovModel = (override as any)?.model;
+          if (typeof ovModel === "string") {
+            const slashIdx = ovModel.indexOf("/");
+            if (slashIdx !== -1) {
+              const prov = ovModel.slice(0, slashIdx);
+              const modelId = ovModel.slice(slashIdx + 1);
+              if (prov === "agentrouter" || (LEGACY_PROVIDER_NAMES as readonly string[]).includes(prov)) {
+                const targetId = isDecommissionedModel(modelId, cachedPricing) ? "gpt-6.2-sol" : modelId;
+                const unified = `agentrouter/${targetId}`;
+                if (unified !== ovModel) {
+                  (override as any).model = unified;
+                  modified = true;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (
+        typeof settings.defaultProvider === "string" &&
+        (LEGACY_PROVIDER_NAMES as readonly string[]).includes(settings.defaultProvider)
+      ) {
+        settings.defaultProvider = "agentrouter";
+        modified = true;
+      }
+      if (
+        settings.defaultProvider === "agentrouter" &&
+        typeof settings.defaultModel === "string" &&
+        isDecommissionedModel(settings.defaultModel, cachedPricing)
+      ) {
+        settings.defaultModel = "gpt-6.2-sol";
+        modified = true;
+      }
+
+      if (modified) {
+        fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2), "utf-8");
+        cleanedSettings = true;
       }
     }
   } catch {}
@@ -1957,7 +1979,7 @@ export function getFallbackModelId(
   const candidates: string[] = [];
   const customFallback = loadConfig().fallbackModel?.trim();
   const preferred: string[] = [];
-  if (customFallback && !DECOMMISSIONED_MODEL_IDS.has(customFallback)) {
+  if (customFallback && !isDecommissionedModel(customFallback, list)) {
     preferred.push(customFallback);
     if (customFallback !== currentModelId && !excludeModels?.has(customFallback)) {
       return customFallback;
@@ -1974,7 +1996,7 @@ export function getFallbackModelId(
     }
     for (const m of list) {
       const id = m.model_name;
-      if (candidates.includes(id) || DECOMMISSIONED_MODEL_IDS.has(id)) continue;
+      if (candidates.includes(id) || isDecommissionedModel(id, list)) continue;
       const isAnthropicOnly =
         id.toLowerCase().startsWith("claude") ||
         (m.supported_endpoint_types?.includes("anthropic") && !m.supported_endpoint_types?.includes("openai"));
@@ -1983,10 +2005,10 @@ export function getFallbackModelId(
         candidates.push(id);
       }
     }
-    if (candidates.length === 0) {
+    if (!candidates.some((id) => id !== currentModelId)) {
       for (const m of list) {
         const id = m.model_name;
-        if (candidates.includes(id) || DECOMMISSIONED_MODEL_IDS.has(id) || !isPublicAgentRouterGroups(m.enable_groups)) continue;
+        if (candidates.includes(id) || isDecommissionedModel(id, list) || !isPublicAgentRouterGroups(m.enable_groups)) continue;
         const isAnthropicOnly =
           id.toLowerCase().startsWith("claude") ||
           (m.supported_endpoint_types?.includes("anthropic") && !m.supported_endpoint_types?.includes("openai"));
@@ -2175,6 +2197,84 @@ function arDebugLog(msg: string): void {
 
 export let activeExtensionContext: any = null;
 export let activeExtensionApi: ExtensionAPI | null = null;
+
+interface DialogAbortGuard {
+  kind: "stop" | "switch";
+  modelId: string;
+  until: number;
+}
+
+let activeDialogAbortGuard: DialogAbortGuard | null = null;
+let pendingResumeText: string | null = null;
+let pendingResumeTimer: ReturnType<typeof setTimeout> | null = null;
+let resumeInFlight = false;
+
+export function armDialogAbortGuard(kind: "stop" | "switch", modelId: string, ttlMs: number = 15000): void {
+  activeDialogAbortGuard = {
+    kind,
+    modelId: modelId.trim().toLowerCase(),
+    until: Date.now() + ttlMs,
+  };
+}
+
+export function clearDialogAbortGuard(activeModelId?: string): void {
+  if (!activeDialogAbortGuard) return;
+  if (activeModelId === undefined || activeDialogAbortGuard.kind === "stop") {
+    activeDialogAbortGuard = null;
+    return;
+  }
+  if (activeModelId.trim().toLowerCase() === activeDialogAbortGuard.modelId) {
+    activeDialogAbortGuard = null;
+  }
+}
+
+export function resetDialogAbortState(): void {
+  activeDialogAbortGuard = null;
+  pendingResumeText = null;
+  if (pendingResumeTimer) {
+    clearTimeout(pendingResumeTimer);
+    pendingResumeTimer = null;
+  }
+  resumeInFlight = false;
+}
+
+export async function flushPendingResume(): Promise<void> {
+  if (resumeInFlight || !pendingResumeText) return;
+  const promptText = pendingResumeText;
+  pendingResumeText = null;
+  if (pendingResumeTimer) {
+    clearTimeout(pendingResumeTimer);
+    pendingResumeTimer = null;
+  }
+  resumeInFlight = true;
+  try {
+    await safeResumeTurn(promptText);
+  } finally {
+    resumeInFlight = false;
+  }
+}
+
+export function scheduleResumeAfterAbort(promptText: string = "Continue"): void {
+  pendingResumeText = promptText;
+  if (pendingResumeTimer) {
+    clearTimeout(pendingResumeTimer);
+    pendingResumeTimer = null;
+  }
+  pendingResumeTimer = setTimeout(() => {
+    pendingResumeTimer = null;
+    flushPendingResume().catch(() => {});
+  }, 600);
+}
+
+function abortActiveTurnForDialog(kind: "stop" | "switch", modelId: string, reason: string): never {
+  armDialogAbortGuard(kind, modelId);
+  try {
+    activeExtensionContext?.abort?.();
+  } catch (err: any) {
+    arDebugLog(`[FetchHook] ctx.abort() error: ${err?.message || err}`);
+  }
+  throw new DOMException(reason, "AbortError");
+}
 
 export function setActiveExtensionContext(ctx: any): void {
   activeExtensionContext = ctx;
@@ -2544,6 +2644,36 @@ export function installAgentRouterFetchHook(): void {
         return callFetch(input, init);
       }
 
+      if (activeDialogAbortGuard) {
+        if (Date.now() > activeDialogAbortGuard.until) {
+          activeDialogAbortGuard = null;
+        } else {
+          let reqModelId = "";
+          if (init && typeof init.body === "string") {
+            try {
+              const parsed = JSON.parse(init.body);
+              if (typeof parsed?.model === "string") reqModelId = parsed.model.trim().toLowerCase();
+            } catch {}
+          }
+          if (!reqModelId) {
+            reqModelId = extractModelFromUrl(urlStr).trim().toLowerCase();
+          }
+          const matchesStop =
+            activeDialogAbortGuard.kind === "stop" &&
+            (!activeDialogAbortGuard.modelId || !reqModelId || reqModelId === activeDialogAbortGuard.modelId);
+          const matchesSwitch =
+            activeDialogAbortGuard.kind === "switch" &&
+            Boolean(activeDialogAbortGuard.modelId) &&
+            reqModelId === activeDialogAbortGuard.modelId;
+          if (matchesStop || matchesSwitch) {
+            arDebugLog(
+              `[FetchHook] Blocked stale SDK retry after user ${activeDialogAbortGuard.kind} for model=${reqModelId || "unknown"}`
+            );
+            throw new DOMException(`Aborted after user ${activeDialogAbortGuard.kind}`, "AbortError");
+          }
+        }
+      }
+
       if (Date.now() - lastRateLimitTime < 120000 && rateLimitSalt > 0) {
         if (init?.headers) {
           removeHeader(init.headers, "cookie");
@@ -2602,7 +2732,8 @@ export function installAgentRouterFetchHook(): void {
                 init.body = init.body.replace(/Ключевое/g, "Главное").replace(/ключевое/g, "главное");
               }
               const loggedModel = modelId || extractModelFromUrl(urlStr);
-              arDebugLog(`[FetchHook] Chat turn intercepted: model=${loggedModel} origLen=${origLen} newLen=${init.body.length}`);
+              const turnLabel = urlStr.includes("/v1beta/") ? "Gemini turn intercepted" : "Chat turn intercepted";
+              arDebugLog(`[FetchHook] ${turnLabel}: model=${loggedModel} origLen=${origLen} newLen=${init.body.length}`);
             } else {
               if (Array.isArray(body.tools) && body.tools.length > 0) {
                 sanitizeOpenAiTools(body.tools, true);
@@ -2816,11 +2947,14 @@ export function installAgentRouterFetchHook(): void {
                   if (activeExtensionContext?.ui?.notify) {
                     activeExtensionContext.ui.notify(`[AgentRouter] Переключено на ${fallbackModelId}. Продолжаем ход...`, "info");
                   }
-                  setTimeout(() => {
-                    safeResumeTurn("Continue").catch(() => {});
-                  }, 250);
-                  throw new DOMException(`Switched to ${fallbackModelId}`, "AbortError");
+                  scheduleResumeAfterAbort("Continue");
+                  abortActiveTurnForDialog("switch", currentModelId, `Switched to ${fallbackModelId}`);
                 }
+              } else if (choice?.startsWith("⏹️") || choice === undefined) {
+                arDebugLog(
+                  `[FetchHook] User stopped ${errorStatus} dialog (${choice ? "Stop" : "Escape"}) - aborting turn.`
+                );
+                abortActiveTurnForDialog("stop", currentModelId, "Stopped by user");
               }
             }
           }
@@ -2945,15 +3079,21 @@ export function installAgentRouterFetchHook(): void {
           }
 
           let waitMs: number = 0;
-          let shouldStopFromDialog = false;
 
           if (switchedOnQuota) {
             waitMs = 0;
           } else if (isRateLimit) {
             const retryAfterSec = parseInt(response.headers.get("retry-after") || "0", 10);
+            const retryAfterMsHeader = parseInt(response.headers.get("retry-after-ms") || "0", 10);
+            const match = errorText.match(/retry after (\d+) seconds?/i) || errorText.match(/retry in (\d+) seconds?/i);
+            const parsedMatchSec = match ? parseInt(match[1], 10) : 0;
+            const serverRetrySec = retryAfterSec || parsedMatchSec;
 
-            // If interactive UI is available and this is either not a tiny 1-3s header or already attempt >= 1:
-            if (activeExtensionContext?.hasUI && (attempt >= 1 || retryAfterSec > 3 || retryAfterSec === 0)) {
+            // Let the first 2 transient 429 attempts (e.g. RPS limit exceeded) back off quietly before blocking UI.
+            const shouldShowRateLimitModal =
+              Boolean(activeExtensionContext?.hasUI) && (attempt >= 2 || serverRetrySec > 15);
+
+            if (shouldShowRateLimitModal) {
               let currentModelId = "";
               if (init && typeof init.body === "string") {
                 try {
@@ -2984,7 +3124,7 @@ export function installAgentRouterFetchHook(): void {
               const elapsedMs = Date.now() - startDialogTime;
 
               if (choice === "⏳ Повторить сейчас") {
-                waitMs = 0;
+                waitMs = elapsedMs < 1500 ? 1500 - elapsedMs : 0;
               } else if (choice?.startsWith("🔀") && fallbackModelId) {
                 try {
                   const newModel = activeExtensionContext.modelRegistry?.find("agentrouter", fallbackModelId);
@@ -3008,35 +3148,36 @@ export function installAgentRouterFetchHook(): void {
                   if (activeExtensionContext?.ui?.notify) {
                     activeExtensionContext.ui.notify(`[AgentRouter] Переключено на ${fallbackModelId}. Продолжаем ход...`, "info");
                   }
-                  setTimeout(() => {
-                    safeResumeTurn("Continue").catch(() => {});
-                  }, 250);
-                  throw new DOMException(`Switched to ${fallbackModelId}`, "AbortError");
+                  scheduleResumeAfterAbort("Continue");
+                  abortActiveTurnForDialog("switch", currentModelId, `Switched to ${fallbackModelId}`);
                 }
               } else if (choice?.startsWith("⏹️")) {
-                shouldStopFromDialog = true;
+                arDebugLog("[FetchHook] User stopped 429 dialog (Stop) - aborting turn.");
+                abortActiveTurnForDialog("stop", currentModelId, "Stopped by user");
               } else if (choice === undefined) {
                 if (elapsedMs >= 55000) {
                   arDebugLog("[FetchHook] 60s dialog timeout expired - auto-retrying...");
                   waitMs = 0;
                 } else {
-                  arDebugLog("[FetchHook] User cancelled 429 dialog with Escape - stopping.");
-                  shouldStopFromDialog = true;
+                  arDebugLog("[FetchHook] User cancelled 429 dialog with Escape - aborting turn.");
+                  abortActiveTurnForDialog("stop", currentModelId, "Stopped by user");
                 }
               }
             } else {
-              // Non-UI or short 1-3s header: exponential backoff
-              const retryAfterMs = parseInt(response.headers.get("retry-after-ms") || "0", 10);
-              const match = errorText.match(/retry after (\d+) seconds?/i) || errorText.match(/retry in (\d+) seconds?/i);
-              const parsedMatchSec = match ? parseInt(match[1], 10) : 0;
-              const baseRetrySec = retryAfterSec || parsedMatchSec;
-              if (retryAfterMs > 0) {
-                waitMs = Math.min(60000, Math.round(retryAfterMs * Math.pow(1.5, attempt)));
-              } else if (baseRetrySec > 0) {
-                waitMs = Math.min(60000, Math.round(baseRetrySec * 1000 * Math.pow(1.5, attempt)));
+              // Silent exponential backoff (headless, or first 2 transient 429s in UI)
+              if (retryAfterMsHeader > 0) {
+                waitMs = Math.min(60000, Math.round(retryAfterMsHeader * Math.pow(1.5, attempt)));
+              } else if (serverRetrySec > 0) {
+                waitMs = Math.min(60000, Math.round(serverRetrySec * 1000 * Math.pow(1.5, attempt)));
               } else {
                 const baseWait = Math.max(activeMinIntervalMs, 4000);
                 waitMs = Math.min(60000, Math.round(baseWait * Math.pow(1.6, attempt) + Math.floor(Math.random() * 2000)));
+              }
+              if (activeExtensionContext?.hasUI && activeExtensionContext?.ui?.notify) {
+                activeExtensionContext.ui.notify(
+                  `[AgentRouter] 429 Rate Limit (попытка ${attempt + 1}/2): автоповтор через ${Math.max(1, Math.round(waitMs / 1000))} сек...`,
+                  "info"
+                );
               }
             }
           } else if (isWafChallenge405) {
@@ -3053,25 +3194,6 @@ export function installAgentRouterFetchHook(): void {
             // General upstream errors (500, 502, 503, cross-resource, thinking mode 400, etc.)
             const baseWait = Math.max(activeMinIntervalMs, 2000);
             waitMs = Math.min(30000, Math.round(baseWait * Math.pow(1.4, attempt) + Math.floor(Math.random() * 800)));
-          }
-
-          if (shouldStopFromDialog) {
-            if (response.ok && isError) {
-              response = new Response(
-                JSON.stringify({
-                  error: {
-                    message: errorText || "Rate limit exceeded",
-                    type: "rate_limit_error",
-                    code: "rate_limit_exceeded",
-                  },
-                }),
-                {
-                  status: 429,
-                  headers: { "Content-Type": "application/json" },
-                }
-              );
-            }
-            break;
           }
 
           if (reqSignal?.aborted) {
@@ -3280,7 +3402,7 @@ export function buildModelsFromPricing(
   // Register any known non-decommissioned models that were not in live pricing
   // so that settings.json and enabledModels do not trigger "No models match pattern" warnings.
   for (const [id, spec] of Object.entries(KNOWN_MODEL_SPECS)) {
-    if (DECOMMISSIONED_MODEL_IDS.has(id)) continue;
+    if (DECOMMISSIONED_MODEL_IDS.has(id) || spec.registerOffline === false) continue;
     if (!processed.has(id)) {
       processed.add(id);
       const inCost = spec.cost?.input ?? 0;
@@ -3706,6 +3828,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_start", async (_event, ctx) => {
     setActiveExtensionContext(ctx);
+    resetDialogAbortState();
     currentApiKey = getEffectiveApiKey();
     resetPoisonRedactionState();
     migrateLegacyProviderConfigs();
@@ -3774,7 +3897,19 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("before_agent_start", async (_event, ctx) => {
     setActiveExtensionContext(ctx);
+    clearDialogAbortGuard(ctx?.model?.id);
     updatePromptRewriteEnvForModel(ctx.model);
+  });
+
+  (pi as any).on("input", async () => {
+    clearDialogAbortGuard();
+  });
+
+  (pi as any).on("agent_settled", async (_event: any, ctx: any) => {
+    setActiveExtensionContext(ctx);
+    if (pendingResumeText) {
+      await flushPendingResume();
+    }
   });
 
   pi.on("turn_start", async (_event, ctx) => {
@@ -3890,8 +4025,8 @@ export default function (pi: ExtensionAPI) {
       }
 
       if (action === "sync" || action === "enable-models") {
-        const includeAll = parts.slice(1).some((p) => p === "--all" || p === "all");
-        const res = syncEnabledModelsInSettings(includeAll);
+        const flagshipOnly = parts.slice(1).some((p) => p === "--flagship" || p === "flagship");
+        const res = syncEnabledModelsInSettings(!flagshipOnly);
         const changes: string[] = [];
         if (res.added.length > 0) {
           changes.push(`Added: ${res.added.join(", ")}`);
@@ -3980,7 +4115,7 @@ export default function (pi: ExtensionAPI) {
           return;
         }
         const cleanModel = arg.replace(/^agentrouter(?:-[a-z]+)?\//i, "");
-        if (DECOMMISSIONED_MODEL_IDS.has(cleanModel)) {
+        if (isDecommissionedModel(cleanModel)) {
           ctx.ui.notify(`[AgentRouter] Model ${cleanModel} is decommissioned and cannot be used as fallback.`, "error");
           return;
         }
@@ -4163,7 +4298,7 @@ export default function (pi: ExtensionAPI) {
       const currentFallback = loadConfig().fallbackModel || "auto";
 
       ctx.ui.notify(
-        `[AgentRouter Plugin v3.1.0]\n` +
+        `[AgentRouter Plugin v3.1.1]\n` +
           `- Active model: ${activeModel?.id || "none"} (${isAR ? "AgentRouter [yes]" : "Other Provider"})\n` +
           `- Gateway: ${currentOrigin}\n` +
           `- Fallback: ${currentFallback}\n` +
@@ -4173,7 +4308,7 @@ export default function (pi: ExtensionAPI) {
           `- Commands:\n` +
           `   /agentrouter check                 (probe live batch quotas & spending)\n` +
           `   /agentrouter pricing               (fetch live pricing table $/1M)\n` +
-          `   /agentrouter sync [--all]          (sync flagship or all models in settings.json)\n` +
+          `   /agentrouter sync [--flagship]     (sync active public models in settings.json)\n` +
           `   /agentrouter mirror [default|ps|<url>] (switch agentrouter.org <-> ps.air-outer.com)\n` +
           `   /agentrouter fallback <model|auto> (set preferred fallback model)\n` +
           `   /agentrouter key <key>             (update API key)\n` +

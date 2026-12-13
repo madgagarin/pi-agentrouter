@@ -16,7 +16,7 @@ If you configure AgentRouter as a generic OpenAI or Anthropic endpoint in Pi, yo
 2. **Prompt caching errors & extra costs:** Standard Anthropic caching headers (`cache_control`) trigger `400 Bad Request` on non-Anthropic endpoints, and changing prompt prefixes invalidates caches. **This extension enforces prefix stability so GPT-6.2 Sol, GPT-6.2 Astra, and Gemini 4 maintain ~85–95% cache hit rates without throwing 400s.**
 3. **Reasoning mode mismatches & cluster errors:** DeepSeek, Claude, Gemini, and OpenAI Responses API use fundamentally different schemas for thinking traces. Sending raw thinking payloads or re-sending Azure-encrypted reasoning items (`rs_...`) across AgentRouter's multi-node pool causes `400 Decryption Failure`, `400 Cross-Resource Access`, or `422` validation errors, while AgentRouter's OpenAI streaming proxy drops Gemini responses. **This extension normalizes thinking schemas, routes `gpt-6.2-sol` and `gpt-6.2-astra` through `/v1/responses` with `supportsStrictMode: true` (defaulting unset tool definitions to `strict: false` so optional MCP/tool fields are not filled with `""`), routes `gemini-4-*` through native Gemini `/v1beta` (`google-generative-ai`), and strips node-bound ciphertext so multi-turn chats run smoothly across any gateway node.**
 4. **Sudden 402/403/503 quota, group & channel errors:** When a model's pool quota is exhausted (`402`), your token lacks access (`403`), or the gateway has no active channels for a model (`503 No Available Channel`), **the extension immediately prompts to switch to an available fallback model (such as `gpt-6.2-sol` or `gpt-6.2-astra`) or stop.**
-5. **Subagent & TPM rate limits (429):** Running concurrent subagents or sending heavy multi-turn context can trip AgentRouter's per-minute token limits. **The extension handles backoff and shows a 60s countdown prompt to retry, switch to a fallback model, or stop.**
+5. **Subagent & TPM rate limits (429):** Running concurrent subagents or sending heavy multi-turn context can trip AgentRouter's per-minute token or RPS limits. **The extension backs off silently for the first 2 transient `429` attempts with non-blocking notifications, then shows a 60s countdown prompt (or immediately if `Retry-After > 15s`) to retry, switch to a fallback model, or cleanly abort the turn without triggering SDK retry loops.**
 6. **Mid-stream connection drops:** When upstream clusters drop connection on heavy contexts (`Unknown error (no error details in response)` / `The operation timed out`), Pi loses the turn. **The extension cleans up the failed turn, offers an interactive 30s auto-retry prompt, and auto-switches to a fallback model after 3 consecutive drops.**
 7. **Client UA blocking (401 Unauthorized Client):** AgentRouter blocks unrecognized client headers with `401 unauthorized client detected`. **The extension sets whitelisted `User-Agent` headers natively via provider `headers` and `before_provider_headers` (working even behind `globalThis.fetch` proxies such as `billion-context`), with a `fetch`-hook rewrite and 401 auto-retry as fallback.**
 
@@ -73,7 +73,7 @@ Rates are pulled dynamically from the gateway API ($2.00 / 1M tokens base unit):
 | `gemini-4-carbon` | `agentrouter` | 1M | 64K | Yes | $4.00 | $20.00 | `core, svip` | `/v1beta` (`google-generative-ai`) |
 | `gemini-4-neon` | `agentrouter` | 1M | 64K | Yes | $4.00 | $20.00 | `core, svip` | `/v1beta` (`google-generative-ai`) |
 
-All models are registered under the unified **`agentrouter`** provider with per-model API and endpoint routing (`gpt-6.2-sol` and `gpt-6.2-astra` via `/v1/responses`, and `gemini-4-*` via native Gemini `/v1beta`). Models in `core, svip` require your account to be in the `core` or `svip` group and enabled on your token in the dashboard. Use `/agentrouter check` to verify which models are active for your key.
+All models are registered under the unified **`agentrouter`** provider with per-model API and endpoint routing (`gpt-6.2-sol` and `gpt-6.2-astra` via `/v1/responses`, and `gemini-4-*` via native Gemini `/v1beta`). Models in `core, svip` require your account to be in the `core` or `svip` group and enabled on your token in the dashboard. AgentRouter dynamically rotates gateway channels on `/api/pricing` (for example, `deepseek-v4.1-flash` is automatically restored with full `$8.00 / $32.00` specs whenever returned by the gateway). Use `/agentrouter check` to verify which models are active for your key.
 
 > **Upgrading from v2.x:** v3.0.0 unifies `agentrouter-openai`, `agentrouter-clode`, and `agentrouter-gemini` into a single `agentrouter` provider and automatically migrates/cleans `settings.json`, `auth.json`, `models.json`, and `.agentrouter-models-cache.json` on startup. If legacy model warnings appear once on the first launch after `pi update`, restart Pi once for a clean list. Manually authored `~/.pi/agent/agents/*.md` files should be updated to use the `agentrouter/<model>` prefix.
 
@@ -86,7 +86,7 @@ All models are registered under the unified **`agentrouter`** provider with per-
 | `/agentrouter` | Show active model, gateway origin, fallback model, extension ordering, and pacing delay. |
 | `/agentrouter check` | Probe live model status (🟢 Ready, ⏳ 402 Exhausted, 🔑 Not in token) and show monthly spend. |
 | `/agentrouter pricing` | Display current pricing table from the gateway. |
-| `/agentrouter sync [--all]` | Add flagship models (or `--all` active models including Gemini 4) to `enabledModels` in `settings.json`. |
+| `/agentrouter sync [--flagship]` | Add all active public AgentRouter models from `/api/pricing` to `enabledModels` in `settings.json` (also runs automatically on startup; pass `--flagship` for flagship models only). |
 | `/agentrouter mirror [default\|ps\|<url>]` | Toggle between `https://agentrouter.org` and `https://ps.air-outer.com` (or set a custom gateway URL). |
 | `/agentrouter fallback <model\|auto>` | Set preferred fallback model for 402/403/503/429/stream-crash recovery, or reset to `auto`. |
 | `/agentrouter key <key>` | Save API key to configuration. |
@@ -100,7 +100,7 @@ All models are registered under the unified **`agentrouter`** provider with per-
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Ctrl + P` | Cycle to next enabled model (`gpt-6.2-sol` ➔ `gpt-6.2-astra`; `gemini-4-*` also selectable via `Ctrl + L`) |
+| `Ctrl + P` | Cycle to next enabled model (all active public AgentRouter models are added to `enabledModels` automatically) |
 | `Shift + Ctrl + P` | Cycle to previous model |
 | `Shift + Tab` | Change reasoning depth (`off` ➔ `minimal` ➔ `low` ➔ `medium` ➔ `high` ➔ `xhigh`) |
 | `Ctrl + T` | Toggle reasoning visibility |
@@ -110,7 +110,7 @@ All models are registered under the unified **`agentrouter`** provider with per-
 
 ## Recommended `settings.json`
 
-Add this to `~/.pi/agent/settings.json` for quick model switching (standard `default` accounts use `gpt-6.2-sol` and `gpt-6.2-astra`; `core`/`svip` accounts can also add `gemini-4-carbon` and `gemini-4-neon` or select them via `Ctrl + L`):
+Add this to `~/.pi/agent/settings.json` for quick model switching (`enabledModels` is populated automatically with all active public AgentRouter models on startup):
 
 ```json
 {
@@ -154,7 +154,7 @@ AgentRouter is free and does not accept paid top-ups. Compute is distributed via
    - `🔀 Switch to <fallback>` — switches to an available fallback model from `/api/pricing` and resumes.
    - `⏹️ Stop` — halts generation.
    *If no option is selected within 30s, it auto-retries on the current model. After 3 consecutive drops, it auto-switches to the fallback model.*
-2. **Rate Limit (429):** 60s countdown prompt to retry immediately, switch to a fallback model, or stop. Auto-retries when the 60s timer expires.
+2. **Rate Limit (429):** Backs off silently for the first 2 transient `429` attempts (such as `RPS limit exceeded` without a long `Retry-After`), then shows a 60s countdown prompt (or immediately if `Retry-After > 15s`) to retry, switch to a fallback model, or stop. Auto-retries when the 60s timer expires; Stop/Escape and cross-wire switching cleanly abort the active turn (`ctx.abort()`) so SDK/Pi retries do not respawn the prompt.
 3. **Quota / Access / No-Channel Error (402 / 403 / 503 无可用渠道):** Prompts immediately (without waiting for 10 retries) to switch to an available fallback model or stop.
 
 #### Why does it set the User-Agent?
